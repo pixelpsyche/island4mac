@@ -2,17 +2,34 @@ name: App CI
 
 on:
   pull_request:
+    paths:
+      - 'island4mac/**'
+      - 'island4mac.xcodeproj/**'
+      - 'island4macTests/**'
+      - 'BundledPlugins/**'
+      - 'Helpers/**'
+      - 'SharedCore/**'
+      - '.github/workflows/app.yml'
   push:
     branches: [main]
+    paths:
+      - 'island4mac/**'
+      - 'island4mac.xcodeproj/**'
+      - 'island4macTests/**'
+      - 'BundledPlugins/**'
+      - 'Helpers/**'
+      - 'SharedCore/**'
+      - '.github/workflows/app.yml'
   workflow_dispatch:
 
 concurrency:
   group: app-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
     runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +49,7 @@ jobs:
             DEVELOPMENT_TEAM=
 
       - name: Build Release archive (unsigned for local Developer ID signing & notarization)
+        if: github.event_name != 'pull_request'
         run: |
           xcodebuild archive \
             -project island4mac.xcodeproj \
@@ -53,6 +71,7 @@ jobs:
           ls -lh build/Release/island4mac-unsigned.app.zip
 
       - name: Upload unsigned Release app artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: island4mac-release-app
