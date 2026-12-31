@@ -28,7 +28,10 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-26
+    # macos-26 (arm64 / macos-latest) frequently hits GitHub's 15m runner-acquisition
+    # timeout under peak capacity; macos-26-intel uses a separate free public pool with
+    # macOS 26 + Xcode 26 and archives a full Universal (x86_64 + arm64) app bundle.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +45,7 @@ jobs:
             -project island4mac.xcodeproj \
             -scheme island4mac \
             -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination 'platform=macOS' \
             -derivedDataPath build/TestDD \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
@@ -63,6 +66,8 @@ jobs:
             DEVELOPMENT_TEAM=
           APP="build/Release/island4mac.xcarchive/Products/Applications/island4mac.app"
           test -d "$APP"
+          lipo -info "$APP/Contents/MacOS/island4mac" | grep -q "arm64"
+          lipo -info "$APP/Contents/MacOS/island4mac" | grep -q "x86_64"
           # Ensure AppIcon.icns is present alongside compiled Assets.car
           if [ -f island4mac/Resources/AppIcon.icns ] && [ ! -f "$APP/Contents/Resources/AppIcon.icns" ]; then
             cp -X island4mac/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
