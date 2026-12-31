@@ -55,6 +55,14 @@ final class MusicNativeDriver: NativePluginDriver {
     }
 
     func suspend() {
+        if let lastArtwork {
+            if case .app = lastArtwork {
+                // Keep shared app icon
+            } else {
+                PluginImageLoader.shared.remove(lastArtwork)
+            }
+            self.lastArtwork = nil
+        }
         store?.suspend()
     }
 

@@ -28,7 +28,7 @@ final class NowPlayingStore: ObservableObject {
 
     /// Every source's track, and when it last changed
     private var tracks: [Source: (playing: NowPlaying, changed: Date)] = [:]
-    private var plugins: PluginStore?
+    private weak var plugins: PluginStore?
     private var cancellables = Set<AnyCancellable>()
     private var artworkTask: Task<Void, Never>?
     private var isArtworkEvicted = false
@@ -41,6 +41,11 @@ final class NowPlayingStore: ObservableObject {
     /// `only` limits it to one source, for the player in a plugin's tab
     init(only: Source? = nil) {
         self.only = only
+    }
+
+    deinit {
+        artworkTask?.cancel()
+        cancellables.removeAll()
     }
 
     /// Starts listening to plugins' `media` and `lyrics`
@@ -84,12 +89,16 @@ final class NowPlayingStore: ObservableObject {
                 return a.changed < b.changed
             }?.playing
         guard next != current else { return }
-        let artworkChanged = next?.media.artwork != current?.media.artwork || next?.media.app != current?.media.app
+        let previousArtwork = current?.media.artwork
+        let artworkChanged = next?.media.artwork != previousArtwork || next?.media.app != current?.media.app
         let resumedPlayback = next?.media.playing == true && current?.media.playing != true
         current = next
         if next == nil {
-            evictArtwork()
+            evictArtwork(previousArtwork: previousArtwork)
         } else if artworkChanged || (resumedPlayback && isArtworkEvicted) {
+            if artworkChanged, let previousArtwork, previousArtwork != next?.media.artwork {
+                evictCachedArtworkIfOwned(previousArtwork)
+            }
             loadArtwork()
         }
     }
@@ -97,7 +106,7 @@ final class NowPlayingStore: ObservableObject {
     /// Evicts decoded artwork immediately when playback stops or when the island enters idle purge while paused
     func evictArtworkIfIdle() {
         guard current == nil || !isPlaying else { return }
-        evictArtwork()
+        evictArtwork(previousArtwork: current?.media.artwork)
     }
 
     /// Reloads artwork on demand (e.g. opening the Music tab or peeking a paused track after an idle purge)
@@ -106,7 +115,7 @@ final class NowPlayingStore: ObservableObject {
         loadArtwork()
     }
 
-    private func evictArtwork() {
+    private func evictArtwork(previousArtwork: PluginImage? = nil) {
         artworkTask?.cancel()
         artworkTask = nil
         isArtworkEvicted = current != nil
@@ -115,6 +124,19 @@ final class NowPlayingStore: ObservableObject {
         }
         if avgColor != .white {
             avgColor = .white
+        }
+        if let previousArtwork {
+            evictCachedArtworkIfOwned(previousArtwork)
+        }
+    }
+
+    private func evictCachedArtworkIfOwned(_ artwork: PluginImage) {
+        guard only == nil else { return }
+        switch artwork {
+        case .file, .url:
+            PluginImageLoader.shared.remove(artwork)
+        case .app:
+            break
         }
     }
 
@@ -125,19 +147,32 @@ final class NowPlayingStore: ObservableObject {
             evictArtwork()
             return
         }
+        guard media.artwork != nil || media.app != nil else {
+            isArtworkEvicted = false
+            if albumArt !== Self.placeholderArtwork {
+                albumArt = Self.placeholderArtwork
+            }
+            if avgColor != .white {
+                avgColor = .white
+            }
+            return
+        }
         isArtworkEvicted = false
-        artworkTask = Task {
+        artworkTask = Task { [weak self] in
             var image: NSImage?
             if let artwork = media.artwork {
                 image = await PluginImageLoader.shared.image(for: artwork, size: 200)
             }
+            guard !Task.isCancelled else { return }
             if image == nil, let app = media.app {
                 image = await PluginImageLoader.shared.image(for: .app(app), size: 200)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self else { return }
             let resolved = image ?? Self.placeholderArtwork
-            albumArt = resolved
-            avgColor = image == nil ? .white : resolved.averageColor
+            let color: NSColor = image == nil ? .white : autoreleasepool { resolved.averageColor }
+            self.albumArt = resolved
+            self.avgColor = color
+            self.artworkTask = nil
         }
     }
 

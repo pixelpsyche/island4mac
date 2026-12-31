@@ -101,12 +101,29 @@ final class AppState: ObservableObject {
         guard settingsStore.get(SettingsDefaults.autoCloseEnabled) else { return }
 
         let timeout = settingsStore.get(SettingsDefaults.autoCloseTimeout)
-        autoCloseTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
-            DispatchQueue.main.async {
+        let timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.autoCloseTimer = nil
                 // An agent's question or permission prompt stays open until you've dealt with it,
                 // and nothing closes under your typing
-                guard self?.visibilityReason != .heldByPlugin, self?.isTyping != true else { return }
-                self?.deactivateIsland()
+                guard self.visibilityReason != .heldByPlugin, !self.isTyping else { return }
+                self.deactivateIsland()
+            }
+        }
+        timer.tolerance = min(1.0, max(0.1, timeout * 0.1))
+        autoCloseTimer = timer
+    }
+
+    deinit {
+        settingsCancellable?.cancel()
+        tabsCancellable?.cancel()
+        if let timer = autoCloseTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedTimer = timer
+                DispatchQueue.main.async { detachedTimer.invalidate() }
             }
         }
     }
@@ -142,7 +159,7 @@ final class AppState: ObservableObject {
         let detector = DragMonitor.shared
 
         detector.onDragEntersNotchRegion = { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, let tab = IslandDropTarget.tab(preferring: self.islandMode == .expanded ? self.currentSection : nil)
                 else { return }
                 self.isDraggingOver = true
@@ -152,13 +169,13 @@ final class AppState: ObservableObject {
         }
 
         detector.onDragExitsNotchRegion = { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 self?.isDraggingOver = false
             }
         }
 
         detector.onDropInNotchRegion = { [weak self] urls in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isDraggingOver = false
                 guard let tab = IslandDropTarget.tab(preferring: self.currentSection) else { return }

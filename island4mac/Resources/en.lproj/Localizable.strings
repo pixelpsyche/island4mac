@@ -81,7 +81,7 @@
 "settings.behavior.show_on_hover_help" = "Show overlay when mouse approaches it";
 "settings.behavior.hover_delay" = "Hover delay";
 "settings.behavior.haptic_feedback" = "Enable haptic feedback";
-"settings.behavior.haptic_feedback_help" = "Play a subtle haptic when the island opens or closes (if the hardware supports it)";
+"settings.behavior.haptic_feedback_help" = "Play a subtle haptic when opening or closing the island by gesture or hover";
 "settings.display.header" = "Display";
 "settings.display.show_on" = "Show on";
 "settings.display.mode.all" = "All Displays";
@@ -90,11 +90,11 @@
 "settings.appearance.header" = "Appearance";
 "settings.appearance.corner_radius" = "Corner radius scale";
 "settings.appearance.theme" = "Theme";
-"settings.appearance.theme.default" = "Default";
+"settings.appearance.theme.default" = "Solid";
 "settings.appearance.theme.default_help" = "Solid background, as black as the notch";
 "settings.appearance.theme.glass" = "Glass";
 "settings.appearance.theme.glass_help" = "Black level with the camera, then Liquid Glass like Control Center";
-"settings.appearance.background_color_help" = "Used by the Default theme";
+"settings.appearance.background_color_help" = "Used by the Solid theme";
 
 /* Settings > Media */
 "settings.media.timeout_unit" = "s";

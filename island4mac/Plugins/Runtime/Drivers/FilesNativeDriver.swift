@@ -24,6 +24,16 @@ final class FilesNativeDriver: NativePluginDriver {
         isVisible = false
     }
 
+    func suspend() {
+        releaseRuntimeState()
+    }
+
+    func resume() {
+        if isVisible {
+            emitContent(from: ensureStore())
+        }
+    }
+
     func handle(_ event: PluginEvent) {
         switch event {
         case .visible(let visible):
@@ -46,10 +56,16 @@ final class FilesNativeDriver: NativePluginDriver {
                 chooseFiles(into: store)
             } else if id == "clear" {
                 store.clearAll()
+                ThumbnailService.shared.clearCache()
+                PluginImageLoader.shared.clearFileThumbnails()
                 emitContent(from: store)
             } else if id.hasPrefix("remove:") {
                 let uuidString = String(id.dropFirst("remove:".count))
                 if let uuid = UUID(uuidString: uuidString) {
+                    if let removed = store.items.first(where: { $0.id == uuid }), removed.url.isFileURL {
+                        ThumbnailService.shared.removeThumbnail(for: removed.url)
+                        PluginImageLoader.shared.remove(.file(removed.url.path))
+                    }
                     store.removeItem(uuid)
                     emitContent(from: store)
                 }
@@ -153,6 +169,11 @@ final class FilesNativeDriver: NativePluginDriver {
     }
 
     private static func appOpening(_ url: URL) -> String? {
-        NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
+        autoreleasepool {
+            guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
+            // Read only Info.plist via CoreFoundation instead of `Bundle(url:)` which caches NSBundle globally forever.
+            let info = CFBundleCopyInfoDictionaryForURL(appURL as CFURL) as? [String: Any]
+            return info?[kCFBundleIdentifierKey as String] as? String
+        }
     }
 }

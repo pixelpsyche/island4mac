@@ -8,11 +8,15 @@ import Combine
 final class IslandWindow {
     let appState: AppState
     let panel: IslandPanel
-    private let hostingView: NSView
+    private var hostingView: NSView?
     private let settingsStore = SettingsDefaults.shared
     private var cancellables = Set<AnyCancellable>()
     /// The display this island belongs on right now
     private let preferredScreen: () -> NSScreen?
+    private var isClosed = false
+    /// Whether a live activity would show beside the notch (kept separately from `appState.liveActivity`,
+    /// which can be `.none` while menus temporarily leave zero room)
+    private var wantsLiveActivity = false
 
     /// Playing (paused for over a second counts as stopped); IslandController keeps it up to date
     var musicIsPlaying = false {
@@ -95,15 +99,48 @@ final class IslandWindow {
 
     /// Takes the island off screen for good (its display went away, or "all screens" was turned off)
     func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        wantsLiveActivity = false
         pendingShrink?.cancel()
         pendingShrink = nil
         pendingShrinkTarget = nil
         cancellables.removeAll()
+        if appState.notchSize != .zero {
+            MenuBarSpace.shared.isWatching = false
+        }
         appState.isPanelOnScreen = false
         appState.deactivateIsland()
+        appState.panel = nil
         panel.orderOut(nil)
         // Release the NSHostingView immediately so SwiftUI subtrees and NSEvent monitors tear down
+        hostingView?.removeFromSuperview()
+        hostingView = nil
         panel.contentView = nil
+    }
+
+    deinit {
+        pendingShrink?.cancel()
+        cancellables.removeAll()
+        let panelToClose = panel
+        let viewToDetach = hostingView
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                viewToDetach?.removeFromSuperview()
+                panelToClose.orderOut(nil)
+                panelToClose.contentView = nil
+            }
+        } else {
+            nonisolated(unsafe) let detachedPanel = panelToClose
+            nonisolated(unsafe) let detachedView = viewToDetach
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    detachedView?.removeFromSuperview()
+                    detachedPanel.orderOut(nil)
+                    detachedPanel.contentView = nil
+                }
+            }
+        }
     }
 
     private func setupObservers() {
@@ -157,10 +194,14 @@ final class IslandWindow {
 
     /// The panel only shows when you haven't hidden the island and the island's display isn't playing full-screen video
     private func updatePanelVisibility() {
+        guard !isClosed else { return }
         let coveredByVideo = currentDisplayID.map { FullScreenVideo.shared.displays.contains($0) } ?? false
         let shows = appState.isIslandVisible && !coveredByVideo
         if appState.isPanelOnScreen != shows {
             appState.isPanelOnScreen = shows
+        }
+        if appState.notchSize != .zero {
+            MenuBarSpace.shared.isWatching = shows && wantsLiveActivity
         }
         guard shows != panel.isVisible else { return }
         if shows {
@@ -181,10 +222,10 @@ final class IslandWindow {
 
     /// Coalesce changes fired during willSet and recompute once the new value has taken effect
     func scheduleWindowUpdate() {
-        guard !windowUpdateScheduled else { return }
+        guard !isClosed, !windowUpdateScheduled else { return }
         windowUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isClosed else { return }
             self.windowUpdateScheduled = false
             self.updateWindowFrame(for: self.appState.islandMode, section: self.appState.currentSection)
         }
@@ -192,6 +233,7 @@ final class IslandWindow {
 
     /// Growing takes effect immediately to leave room for the island's animation; shrinking waits until the island's spring settles
     private func updateWindowFrame(for mode: AppState.IslandMode, section: IslandTab) {
+        guard !isClosed else { return }
         guard let screen = targetScreen(for: mode) else { return }
         currentDisplayID = screen.displayID
         // The display it moved to may be playing full-screen video (or it just left such a display); decide whether to show the panel after it has been moved
@@ -211,11 +253,8 @@ final class IslandWindow {
             pluginCompact: PluginStore.shared.showsCompactContent
         )
         let showsLiveActivity = activity != .none
+        wantsLiveActivity = showsLiveActivity
         let wings = showsLiveActivity ? liveActivityWings(on: screen) : .none
-        // Keep measuring while something is shown beside the notch: status bar icons widen and come and go (only displays with a notch need to make room)
-        if notchSize != .zero {
-            MenuBarSpace.shared.isWatching = showsLiveActivity
-        }
         let target = windowFrame(for: mode, section: section, wings: wings, screen: screen)
 
         // Target unchanged: don't interrupt a shrink that's already scheduled, or frequent updates would keep the panel from ever shrinking back
@@ -249,7 +288,7 @@ final class IslandWindow {
             return
         }
         let shrink = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isClosed else { return }
             self.pendingShrink = nil
             self.pendingShrinkTarget = nil
             self.setPanelFrame(target)
@@ -276,7 +315,7 @@ final class IslandWindow {
     /// Pinned to the panel's top edge and horizontally centered on the notch (the screen's center line);
     /// when the collapsed island's wings differ in width the panel is asymmetric, so it can't be centered on the panel
     private func layoutCanvas() {
-        guard let container = panel.contentView else { return }
+        guard let container = panel.contentView, let hostingView else { return }
         let bounds = container.bounds
         let screenMidX = currentScreen?.frame.midX ?? panel.frame.midX
         let size = NotchMetrics.canvasSize(notch: appState.notchSize, largeDisplay: appState.isOnLargeDisplay)

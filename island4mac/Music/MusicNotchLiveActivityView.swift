@@ -29,6 +29,9 @@ struct MusicNotchLiveActivityView: View {
         } secondary: { _ in
             spectrum
         }
+        .onAppear {
+            musicStore.loadArtworkIfNeeded()
+        }
     }
 
     @ViewBuilder

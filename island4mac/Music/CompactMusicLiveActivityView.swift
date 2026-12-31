@@ -125,6 +125,9 @@ struct CompactMusicLiveActivityView: View {
         }
         // Title 13, lyric 1 + 12, progress 4
         .frame(height: 30)
+        .onAppear {
+            musicStore.loadArtworkIfNeeded()
+        }
     }
 
     private func compactLyricsLine(elapsed: Double) -> String {

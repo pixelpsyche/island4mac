@@ -24,7 +24,35 @@ final class AudioSpectrum: NSView {
     }
 
     deinit {
-        animationTimer?.invalidate()
+        if let timer = animationTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedTimer = timer
+                DispatchQueue.main.async { detachedTimer.invalidate() }
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                for barLayer in barLayers {
+                    barLayer.removeAllAnimations()
+                }
+            }
+        } else {
+            nonisolated(unsafe) let layers = barLayers
+            DispatchQueue.main.async {
+                for barLayer in layers {
+                    barLayer.removeAllAnimations()
+                }
+            }
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopAnimating()
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -89,6 +117,7 @@ final class AudioSpectrum: NSView {
     fileprivate func stopAnimating() {
         animationTimer?.invalidate()
         animationTimer = nil
+        layer?.removeAllAnimations()
         resetBars()
     }
 
@@ -101,6 +130,10 @@ final class AudioSpectrum: NSView {
     }
 
     private func updateBars() {
+        guard isPlaying, window != nil, !isHiddenOrHasHiddenAncestor else {
+            stopAnimating()
+            return
+        }
         // Optimized: smoother animation, longer duration, lower frame rate
         for (i, barLayer) in barLayers.enumerated() {
             let currentScale = barScales[i]
@@ -126,6 +159,9 @@ final class AudioSpectrum: NSView {
     }
 
     private func resetBars() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         for (i, barLayer) in barLayers.enumerated() {
             barLayer.removeAllAnimations()
             barLayer.transform = CATransform3DMakeScale(1, 0.35, 1)
@@ -134,6 +170,7 @@ final class AudioSpectrum: NSView {
     }
 
     func setPlaying(_ playing: Bool) {
+        guard isPlaying != playing || (playing && animationTimer == nil) else { return }
         isPlaying = playing
         updateAnimationState()
     }
@@ -153,6 +190,7 @@ struct AudioSpectrumView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: AudioSpectrum, coordinator: ()) {
+        nsView.setPlaying(false)
         nsView.stopAnimating()
     }
 }

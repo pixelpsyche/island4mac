@@ -142,7 +142,6 @@ struct PluginContentView: View {
             .onSubmit {
                 send(.submit(id: input.id, text: typed))
                 typed = ""
-                feedback()
             }
     }
 
@@ -182,11 +181,6 @@ struct PluginContentView: View {
     private func tap(_ id: String?) {
         guard let id else { return }
         send(.action(id))
-        feedback()
-    }
-
-    private func feedback() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 }
 

@@ -21,6 +21,16 @@ final class MusicStore: ObservableObject {
     /// Artwork the player gave, as files (named by their contents), so it can be a PluginImage
     let artworkFolder: URL
 
+    /// Dedicated ephemeral session so iTunes Search API responses never accumulate in `URLCache.shared`.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        return URLSession(configuration: config)
+    }()
+
     private var client: NowPlayingClient?
     private var stateChanges: AnyCancellable?
     private var lyricsTask: Task<Void, Never>?
@@ -53,7 +63,10 @@ final class MusicStore: ObservableObject {
         guard !isSuspended else { return }
         isSuspended = true
         lyricsTask?.cancel()
+        lyricsTask = nil
         artworkTask?.cancel()
+        artworkTask = nil
+        LyricsClient.shared.clearCache()
         client?.stop()
     }
 
@@ -120,11 +133,15 @@ final class MusicStore: ObservableObject {
             rate: state.playbackRate)
 
         if let data = state.artworkData, let file = saveArtwork(data) {
+            artworkTask?.cancel()
+            artworkTask = nil
             next.artwork = .file(file.path)
         } else if trackChanged {
             // Artwork often arrives a moment after the title; until then the app's icon shows
             next.artwork = app.map(PluginImage.app)
             artworkTask?.cancel()
+            artworkTask = nil
+            clearArtworkFiles()
             // Songs usually carry an album; videos don't, and a song search would find unrelated covers for them
             if !state.album.isEmpty { findArtwork(title: state.title, artist: state.artist) }
         }
@@ -134,7 +151,9 @@ final class MusicStore: ObservableObject {
             lyricsTask?.cancel()
             lyrics = []
             let album = next.album
-            lyricsTask = Task { await self.findLyrics(title: state.title, artist: state.artist, album: album, app: app) }
+            lyricsTask = Task { [weak self] in
+                await self?.findLyrics(title: state.title, artist: state.artist, album: album, app: app)
+            }
         }
     }
 
@@ -173,7 +192,7 @@ final class MusicStore: ObservableObject {
 
     /// The cover from the iTunes Search API, when the player gives none; also its length when the player doesn't say
     private func findArtwork(title: String, artist: String) {
-        artworkTask = Task {
+        artworkTask = Task { [weak self] in
             var components = URLComponents(string: "https://itunes.apple.com/search")
             components?.queryItems = [
                 URLQueryItem(name: "term", value: "\(title) \(artist)"),
@@ -181,19 +200,26 @@ final class MusicStore: ObservableObject {
                 URLQueryItem(name: "limit", value: "1"),
             ]
             guard let url = components?.url,
-                  let (data, _) = try? await URLSession.shared.data(from: url),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let first = (json["results"] as? [[String: Any]])?.first,
-                  let small = first["artworkUrl100"] as? String,
-                  // 600 × 600 rather than 100 × 100
-                  let cover = URL(string: small.replacingOccurrences(of: "100x100bb", with: "600x600bb")),
+                  let (data, _) = try? await Self.session.data(from: url),
                   !Task.isCancelled else { return }
+            let parsed: (cover: URL, duration: Double?)? = autoreleasepool {
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let first = (json["results"] as? [[String: Any]])?.first,
+                      let small = first["artworkUrl100"] as? String,
+                      // 600 × 600 rather than 100 × 100
+                      let cover = URL(string: small.replacingOccurrences(of: "100x100bb", with: "600x600bb")) else {
+                    return nil
+                }
+                let duration = (first["trackTimeMillis"] as? Double).flatMap { $0 > 0 ? $0 / 1000 : nil }
+                return (cover, duration)
+            }
+            guard let self, let parsed, !Task.isCancelled else { return }
             // Still the same track, still without the player's own artwork
-            guard var media, media.title == title else { return }
+            guard var media = self.media, media.title == title else { return }
             if case .file = media.artwork { return }
-            media.artwork = .url(cover)
-            if media.duration == nil, let milliseconds = first["trackTimeMillis"] as? Double, milliseconds > 0 {
-                media.duration = milliseconds / 1000
+            media.artwork = .url(parsed.cover)
+            if media.duration == nil, let duration = parsed.duration {
+                media.duration = duration
             }
             self.media = media
         }

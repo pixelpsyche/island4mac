@@ -58,7 +58,11 @@ struct FilesPlugin: IslandPlugin {
 
     /// The bundle id of the app that opens this file by default
     private static func appOpening(_ url: URL) -> String? {
-        NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
+        autoreleasepool {
+            guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
+            let info = CFBundleCopyInfoDictionaryForURL(appURL as CFURL) as? [String: Any]
+            return info?[kCFBundleIdentifierKey as String] as? String
+        }
     }
 }
 

@@ -33,6 +33,7 @@ final class IslandPanel: NSPanel {
         self.titleVisibility = .hidden
         self.isMovable = false
         self.hidesOnDeactivate = false
+        self.isReleasedWhenClosed = false
         self.acceptsMouseMovedEvents = true
     }
 
@@ -73,6 +74,7 @@ final class IslandController: NSObject {
 
     private var islandSyncScheduled = false
     private var idlePurgeWorkItem: DispatchWorkItem?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     private static let idlePurgeDelay: TimeInterval = 5.0
     private var lastMouseCheckTime: Date = .distantPast
     /// Now playing (only counts as stopped after being paused for over 1 second)
@@ -128,7 +130,11 @@ final class IslandController: NSObject {
     /// Gives the keyboard back to the app you were using once the island in `panel` has closed. Not while you're
     /// in another window of this app (Settings, a file dialog, another island), and not when you'd left already
     func returnFocus(from panel: NSWindow) {
-        guard NSApp.isActive, let app = previousApp, !app.isTerminated else { return }
+        if previousApp?.isTerminated == true {
+            previousApp = nil
+            return
+        }
+        guard NSApp.isActive, let app = previousApp else { return }
         if let key = NSApp.keyWindow, key !== panel { return }
         app.activate(options: [])
     }
@@ -148,17 +154,31 @@ final class IslandController: NSObject {
             guard let self else { return }
             self.idlePurgeWorkItem = nil
             guard self.islands.allSatisfy({ $0.appState.islandMode == .compact }) else { return }
+            self.pruneTerminatedPreviousApp()
             Self.performIdleMemoryPurge()
         }
         idlePurgeWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.idlePurgeDelay, execute: workItem)
     }
 
-    private static func performIdleMemoryPurge() {
+    private func handleMemoryPressure() {
+        cancelIdlePurge()
+        pruneTerminatedPreviousApp()
+        Self.performIdleMemoryPurge()
+    }
+
+    private func pruneTerminatedPreviousApp() {
+        if previousApp?.isTerminated == true {
+            previousApp = nil
+        }
+    }
+
+    static func performIdleMemoryPurge() {
         autoreleasepool {
             NowPlayingStore.shared.evictArtworkIfIdle()
             ThumbnailService.shared.purgeForIdle()
             PluginImageLoader.shared.purgeForIdle()
+            IslandDropTarget.clearStaleDelivery()
             URLCache.shared.removeAllCachedResponses()
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -197,6 +217,9 @@ final class IslandController: NSObject {
                 guard let self else { return }
                 self.musicIsPlaying = playing
                 self.islands.forEach { $0.musicIsPlaying = playing }
+                if !playing {
+                    self.scheduleIdlePurgeIfNeeded()
+                }
             }
             .store(in: &cancellables)
 
@@ -247,6 +270,19 @@ final class IslandController: NSObject {
                 self?.previousApp = app
             }
             .store(in: &cancellables)
+
+        // Respond immediately to macOS memory pressure warnings/critical events
+        let pressureSource = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: .main
+        )
+        pressureSource.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.handleMemoryPressure()
+            }
+        }
+        pressureSource.resume()
+        memoryPressureSource = pressureSource
 
         // Multiple displays: only install global/local mouse monitors when following the mouse across >1 displays
         syncMouseTracking()
@@ -360,5 +396,13 @@ final class IslandController: NSObject {
     func hide() {
         islands.forEach { $0.appState.isIslandVisible = false }
         scheduleIdlePurgeIfNeeded()
+    }
+
+    deinit {
+        idlePurgeWorkItem?.cancel()
+        memoryPressureSource?.cancel()
+        cancellables.removeAll()
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
     }
 }

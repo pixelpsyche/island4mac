@@ -8,7 +8,7 @@ struct ExpandedMusicView: View {
 
     @State private var isSeeking = false
     @State private var seekTime: Double = 0
-    @State private var lastSongTitle: String = ""
+    @State private var seekResetTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -56,13 +56,18 @@ struct ExpandedMusicView: View {
         .onAppear {
             musicStore.loadArtworkIfNeeded()
         }
+        .onDisappear {
+            seekResetTask?.cancel()
+            seekResetTask = nil
+        }
         .onChange(of: musicStore.songTitle) { oldTitle, newTitle in
             // Reset drag state when the track changes
             if newTitle != oldTitle && !oldTitle.isEmpty {
+                seekResetTask?.cancel()
+                seekResetTask = nil
                 isSeeking = false
                 seekTime = 0
             }
-            lastSongTitle = newTitle
         }
     }
     
@@ -121,9 +126,12 @@ struct ExpandedMusicView: View {
                         .onEnded { _ in
                             let target = min(max(0, seekTime), duration)
                             musicStore.seek(to: target)
-                            Task { @MainActor in
+                            seekResetTask?.cancel()
+                            seekResetTask = Task { @MainActor in
                                 try? await Task.sleep(for: .milliseconds(50))
+                                guard !Task.isCancelled else { return }
                                 isSeeking = false
+                                seekResetTask = nil
                             }
                         }
                     : nil

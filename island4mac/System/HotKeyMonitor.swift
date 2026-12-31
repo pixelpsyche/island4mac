@@ -59,6 +59,11 @@ final class HotKeyMonitor {
         logger.info("HotKey monitors stopped")
     }
 
+    deinit {
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+    }
+
     /// The hotkey a key press is. The modifiers have to match exactly, so ⇧⌥⌘V (Paste and Match Style in many apps)
     /// isn't taken for ⌥⌘V; Caps Lock doesn't count
     static func hotkey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Hotkey? {
@@ -95,7 +100,8 @@ final class HotKeyMonitor {
     
     private func handlePrimaryHotkey() {
         // MainActor isolation fix
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             // Primary hotkey behavior: toggle between idle and active
             switch self.appState.interactionState {
             case .idle, .armed:
@@ -108,7 +114,8 @@ final class HotKeyMonitor {
 
     private func handleSecondaryHotkey() {
         // MainActor isolation fix
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             // Secondary hotkey behavior: toggle visibility completely
             if self.appState.isIslandVisible {
                 self.appState.deactivateIsland()
@@ -120,7 +127,8 @@ final class HotKeyMonitor {
     
     private func handleClipboardHotkey() {
         // MainActor isolation fix
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             // Clipboard hotkey: open the island on the clipboard tab
             guard TabStore.shared.isEnabled(.clipboard) else { return }
             self.appState.currentSection = .clipboard

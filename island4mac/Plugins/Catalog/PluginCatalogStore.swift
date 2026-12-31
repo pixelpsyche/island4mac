@@ -150,7 +150,9 @@ final class PluginCatalogStore: ObservableObject {
         busy[entry.id] = .downloading
         defer { busy[entry.id] = nil }
         do {
-            try await client.install(entry) { phase in Task { @MainActor in self.busy[entry.id] = phase } }
+            try await client.install(entry) { phase in
+                self.busy[entry.id] = phase
+            }
         } catch {
             notice = Notice(text: L("settings.plugins.install_failed", entry.name, String(describing: error)), isError: true)
             plugins.refresh()
@@ -196,7 +198,7 @@ final class PluginCatalogStore: ObservableObject {
         panel.allowedContentTypes = [.zip, .folder]
         panel.message = L("settings.plugins.install_file_message")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await install(from: url) }
+        Task { [weak self] in await self?.install(from: url) }
     }
 
     func uninstall(_ pluginID: String) {

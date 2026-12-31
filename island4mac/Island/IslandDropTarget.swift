@@ -34,6 +34,13 @@ enum IslandDropTarget {
         plugins.send(.drop(paths: drop.paths, urls: drop.urls), to: pluginID)
     }
 
+    /// Drops the deduplication record once its 2-second window has elapsed so dropped path lists don't stay resident
+    static func clearStaleDelivery() {
+        if let last = lastDelivered, Date().timeIntervalSince(last.at) >= 2 {
+            lastDelivered = nil
+        }
+    }
+
     /// The plugin drawing a tab: a plugin tab's, or the one that took over a built-in tab
     private static func pluginID(of tab: IslandTab, plugins: PluginStore) -> String? {
         tab.pluginID ?? plugins.replacesBuiltInTab(tab)

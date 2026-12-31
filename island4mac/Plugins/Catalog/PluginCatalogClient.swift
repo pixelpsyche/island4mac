@@ -4,10 +4,20 @@ import Foundation
 /// Talks to a plugin catalog: reads its index, downloads a plugin's archive, checks it and unpacks it into the
 /// plugins folder. Also installs a zip or folder from this Mac. PluginStore picks the change up on its next reload
 struct PluginCatalogClient {
+    /// Dedicated ephemeral session so catalog indexes and archives never bloat `URLCache.shared`.
+    static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        return URLSession(configuration: config)
+    }()
+
     let pluginsFolder: URL
     /// Where plugins keep their data (PluginStore.dataFolder); a removed plugin's goes with it
     var dataFolder: URL?
-    var session: URLSession = .shared
+    var session: URLSession = PluginCatalogClient.defaultSession
     /// Uninstalling moves the plugin and its data to the Trash, so a slip of the mouse can be undone there
     var movesToTrash = true
 
@@ -63,10 +73,15 @@ struct PluginCatalogClient {
         try checkScheme(entry.archive)
         progress(.downloading)
         let (download, _) = try await session.download(from: entry.archive)
+        var movedDownload = false
+        defer {
+            if !movedDownload { try? FileManager.default.removeItem(at: download) }
+        }
         let work = try makeWorkFolder()
         defer { try? FileManager.default.removeItem(at: work) }
         let archive = work.appendingPathComponent("plugin.zip")
         try FileManager.default.moveItem(at: download, to: archive)
+        movedDownload = true
 
         progress(.verifying)
         if let expected = entry.sha256?.lowercased(), !expected.isEmpty {
@@ -142,8 +157,17 @@ struct PluginCatalogClient {
     }
 
     static func sha256(of file: URL) throws -> String {
-        let digest = SHA256.hash(data: try Data(contentsOf: file))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk: Data? = try autoreleasepool {
+                try handle.read(upToCount: 64 * 1024)
+            }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Unzips the archive into `folder` and returns the plugin's root in it
@@ -155,14 +179,27 @@ struct PluginCatalogClient {
 
     /// ditto keeps the program's executable bit, which a plain unzip into Foundation types would lose
     private func unzip(_ archive: URL, into folder: URL) async throws {
-        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            process.arguments = ["-x", "-k", archive.path, folder.path]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do { try process.run() } catch { continuation.resume(throwing: error) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, folder.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        let status: Int32 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { finished in
+                    finished.terminationHandler = nil
+                    continuation.resume(returning: finished.terminationStatus)
+                }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
         guard status == 0 else { throw CatalogError.unpackFailed(status) }
     }

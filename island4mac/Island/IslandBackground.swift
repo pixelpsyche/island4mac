@@ -3,24 +3,24 @@ import SwiftUI
 
 /// Look of the island's background, picked under Settings > Appearance
 enum IslandTheme: String, CaseIterable, Identifiable {
-    /// Solid color, black by default: the island is exactly as dark as the notch it grows out of
-    case standard = "default"
     /// Black down to the bottom of the camera housing, then the system's Liquid Glass, like Control Center
     case glass
+    /// Solid color, black by default: the island is exactly as dark as the notch it grows out of
+    case standard = "default"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .standard: return L("settings.appearance.theme.default")
         case .glass: return L("settings.appearance.theme.glass")
+        case .standard: return L("settings.appearance.theme.default")
         }
     }
 
     var summary: String {
         switch self {
-        case .standard: return L("settings.appearance.theme.default_help")
         case .glass: return L("settings.appearance.theme.glass_help")
+        case .standard: return L("settings.appearance.theme.default_help")
         }
     }
 }
@@ -31,7 +31,7 @@ enum IslandTheme: String, CaseIterable, Identifiable {
 /// notch's black rather than cut out of it
 struct IslandBackground: View {
     let theme: IslandTheme
-    /// Background color of the default theme
+    /// Background color of the Solid theme
     let color: Color
     /// Height of the camera housing: the Glass theme stays solid black this far down so the notch never shows
     let solidHeight: CGFloat

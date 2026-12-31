@@ -31,6 +31,7 @@ final class PluginClient {
     private let logger = Logger(subsystem: Log.subsystem, category: "Plugin")
     private let restartDelay: TimeInterval
     private(set) var process: PluginProcess?
+    private var restartWork: DispatchWorkItem?
     private var outputBuffer = Data()
     /// Dropping the rest of an overlong line until its newline
     private var skippingLine = false
@@ -56,6 +57,11 @@ final class PluginClient {
         self.restartDelay = restartDelay
     }
 
+    deinit {
+        restartWork?.cancel()
+        restartWork = nil
+    }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -65,22 +71,36 @@ final class PluginClient {
     /// Starts a plugin that was given up on, with a clean slate
     func restart() {
         stop()
-        recentExits.removeAll()
-        recentErrors.removeAll()
+        recentExits.removeAll(keepingCapacity: false)
+        recentErrors.removeAll(keepingCapacity: false)
         start()
     }
 
     /// Asks it to quit; it and everything it started are killed if it's still there after terminationGrace
     func stop() {
         isRunning = false
+        restartWork?.cancel()
+        restartWork = nil
         process?.terminate(grace: Self.terminationGrace)
         process = nil
+        clearTransientBuffers()
+        shownLines.removeAll(keepingCapacity: false)
     }
 
     /// Forgets the process without signalling it, for stopForQuit, which ends every plugin together
     func stopWithoutKilling() {
         isRunning = false
+        restartWork?.cancel()
+        restartWork = nil
         process = nil
+        clearTransientBuffers()
+        shownLines.removeAll(keepingCapacity: false)
+    }
+
+    private func clearTransientBuffers() {
+        outputBuffer.removeAll(keepingCapacity: false)
+        errorBuffer.removeAll(keepingCapacity: false)
+        skippingLine = false
     }
 
     func send(_ event: PluginEvent) {
@@ -102,9 +122,9 @@ final class PluginClient {
     }
 
     private func launch() {
-        outputBuffer.removeAll()
-        skippingLine = false
-        errorBuffer.removeAll()
+        restartWork?.cancel()
+        restartWork = nil
+        clearTransientBuffers()
         try? FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
 
         let spawned: PluginProcess
@@ -139,6 +159,7 @@ final class PluginClient {
         // An exit of a process already replaced (restart) or stopped
         guard let process, process.exited else { return }
         self.process = nil
+        clearTransientBuffers()
         guard isRunning else { return }
         guard restartsOnExit else {
             isRunning = false
@@ -156,22 +177,36 @@ final class PluginClient {
             return
         }
         logger.warning("Plugin \(self.manifest.id, privacy: .public) exited with status \(status); restarting")
-        DispatchQueue.main.asyncAfter(deadline: .now() + restartDelay) { [weak self] in
-            guard let self, self.isRunning, self.process == nil else { return }
+        restartWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.restartWork = nil
+            guard self.isRunning, self.process == nil else { return }
             self.launch()
         }
+        restartWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + restartDelay, execute: work)
     }
 
     private func consumeErrors(_ chunk: Data) {
+        guard !chunk.isEmpty else { return }
         errorBuffer.append(chunk)
-        while let newline = errorBuffer.firstIndex(of: UInt8(ascii: "\n")) {
-            let line = String(decoding: errorBuffer[errorBuffer.startIndex..<newline], as: UTF8.self)
-            errorBuffer = Data(errorBuffer[errorBuffer.index(after: newline)...])
+        var cursor = errorBuffer.startIndex
+        while let newline = errorBuffer[cursor...].firstIndex(of: UInt8(ascii: "\n")) {
+            let line = String(decoding: errorBuffer[cursor..<newline], as: UTF8.self)
+            cursor = errorBuffer.index(after: newline)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { continue }
             recentErrors = Array((recentErrors + [String(trimmed.prefix(PluginMessage.maxTextLength))]).suffix(Self.keptErrorLines))
         }
-        if errorBuffer.count > Self.maxLineLength { errorBuffer.removeAll() }
+        if cursor == errorBuffer.endIndex {
+            errorBuffer.removeAll(keepingCapacity: false)
+        } else if cursor > errorBuffer.startIndex {
+            errorBuffer = Data(errorBuffer[cursor...])
+        }
+        if errorBuffer.count > Self.maxLineLength {
+            errorBuffer.removeAll(keepingCapacity: false)
+        }
     }
 
     // MARK: - Reading
@@ -180,18 +215,26 @@ final class PluginClient {
         guard !chunk.isEmpty else { return }
         outputBuffer.append(chunk)
 
-        while let newline = outputBuffer.firstIndex(of: UInt8(ascii: "\n")) {
-            let line = outputBuffer[outputBuffer.startIndex..<newline]
-            outputBuffer = Data(outputBuffer[outputBuffer.index(after: newline)...])
+        var cursor = outputBuffer.startIndex
+        while let newline = outputBuffer[cursor...].firstIndex(of: UInt8(ascii: "\n")) {
+            let slice = outputBuffer[cursor..<newline]
+            cursor = outputBuffer.index(after: newline)
             if skippingLine {
                 skippingLine = false
                 continue
             }
-            handle(Data(line))
+            autoreleasepool {
+                handle(Data(slice))
+            }
+        }
+        if cursor == outputBuffer.endIndex {
+            outputBuffer.removeAll(keepingCapacity: false)
+        } else if cursor > outputBuffer.startIndex {
+            outputBuffer = Data(outputBuffer[cursor...])
         }
         if outputBuffer.count > Self.maxLineLength {
             logger.error("Plugin \(self.manifest.id, privacy: .public) wrote a line over \(Self.maxLineLength) bytes; dropped")
-            outputBuffer.removeAll()
+            outputBuffer.removeAll(keepingCapacity: false)
             skippingLine = true
         }
     }

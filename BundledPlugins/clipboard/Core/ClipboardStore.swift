@@ -65,13 +65,17 @@ final class ClipboardStore: ObservableObject {
             imageFileURL: imageFileURL
         )
 
+        let limit = max(1, settings.maxItems)
         var updated = [item] + items
-        if updated.count > settings.maxItems {
-            let dropped = updated[settings.maxItems...]
+        var didEvict = false
+        if updated.count > limit {
+            let dropped = updated[limit...]
             deleteImageFiles(for: dropped)
-            updated = Array(updated.prefix(settings.maxItems))
+            updated = Array(updated.prefix(limit))
+            didEvict = true
         }
         items = updated
+        if didEvict { removeOrphanedImageFiles() }
         save()
     }
 
@@ -84,7 +88,7 @@ final class ClipboardStore: ObservableObject {
 
     func clearAll() {
         let removed = items
-        items.removeAll()
+        items.removeAll(keepingCapacity: false)
         deleteImageFiles(for: removed)
         removeOrphanedImageFiles()
         save()
@@ -106,14 +110,17 @@ final class ClipboardStore: ObservableObject {
         guard !expired.isEmpty else { return }
         deleteImageFiles(for: expired)
         items = kept
+        removeOrphanedImageFiles()
         save()
     }
 
     private func applySettings() {
-        if items.count > settings.maxItems {
-            let dropped = items[settings.maxItems...]
+        let limit = max(1, settings.maxItems)
+        if items.count > limit {
+            let dropped = items[limit...]
             deleteImageFiles(for: dropped)
-            items = Array(items.prefix(settings.maxItems))
+            items = Array(items.prefix(limit))
+            removeOrphanedImageFiles()
             save()
         }
         pruneExpiredItems()
@@ -175,7 +182,7 @@ final class ClipboardStore: ObservableObject {
     /// Reads image bytes lazily from disk when needed (e.g. pasting)
     func imageData(for item: ClipboardItem) -> Data? {
         guard item.type == .image, let url = imageFile(for: item) else { return nil }
-        return try? Data(contentsOf: url)
+        return autoreleasepool { try? Data(contentsOf: url) }
     }
 
     private func imageURL(for id: UUID) -> URL {
@@ -204,7 +211,7 @@ final class ClipboardStore: ObservableObject {
         for item in items { deleteImageFile(for: item) }
     }
 
-    private func removeOrphanedImageFiles() {
+    func removeOrphanedImageFiles() {
         let fileManager = FileManager.default
         let wanted = Set(items.lazy.filter { $0.type == .image }.map { "\($0.id.uuidString).png" })
         for name in (try? fileManager.contentsOfDirectory(atPath: imageFolder.path)) ?? [] where !wanted.contains(name) {
@@ -227,50 +234,61 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func save() {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: historyFile, options: .atomic)
+        autoreleasepool {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard let data = try? JSONEncoder().encode(items) else { return }
+            try? data.write(to: historyFile, options: .atomic)
+        }
     }
 
     /// Reads the history from the folder, migrating any legacy inline base64 image data to disk files once
     func load() {
-        var didMigrate = false
-        if let data = try? Data(contentsOf: historyFile),
-           let records = try? JSONDecoder().decode([DiskRecord].self, from: data) {
-            var loaded: [ClipboardItem] = []
-            loaded.reserveCapacity(records.count)
-            for record in records {
-                var digest = record.imageDigest
-                var fileURL: URL?
-                if record.type == .image {
-                    let expected = imageURL(for: record.id)
-                    if let legacyData = record.imageData {
-                        didMigrate = true
-                        digest = digest ?? ClipboardItem.digest(for: legacyData)
-                        if FileManager.default.fileExists(atPath: expected.path) {
+        var didChange = false
+        autoreleasepool {
+            if let data = try? Data(contentsOf: historyFile),
+               let records = try? JSONDecoder().decode([DiskRecord].self, from: data) {
+                var loaded: [ClipboardItem] = []
+                loaded.reserveCapacity(records.count)
+                for record in records {
+                    var digest = record.imageDigest
+                    var fileURL: URL?
+                    if record.type == .image {
+                        let expected = imageURL(for: record.id)
+                        if let legacyData = record.imageData {
+                            didChange = true
+                            digest = digest ?? ClipboardItem.digest(for: legacyData)
+                            if FileManager.default.fileExists(atPath: expected.path) {
+                                fileURL = expected
+                            } else {
+                                fileURL = writeImageFile(legacyData, for: record.id)
+                            }
+                        } else if FileManager.default.fileExists(atPath: expected.path) {
                             fileURL = expected
-                        } else {
-                            fileURL = writeImageFile(legacyData, for: record.id)
                         }
-                    } else if FileManager.default.fileExists(atPath: expected.path) {
-                        fileURL = expected
                     }
+                    loaded.append(ClipboardItem(
+                        id: record.id,
+                        content: record.content,
+                        type: record.type,
+                        timestamp: record.timestamp,
+                        sourceBundleID: record.sourceBundleID,
+                        sourceAppName: record.sourceAppName,
+                        imageDigest: digest,
+                        imageFileURL: fileURL
+                    ))
                 }
-                loaded.append(ClipboardItem(
-                    id: record.id,
-                    content: record.content,
-                    type: record.type,
-                    timestamp: record.timestamp,
-                    sourceBundleID: record.sourceBundleID,
-                    sourceAppName: record.sourceAppName,
-                    imageDigest: digest,
-                    imageFileURL: fileURL
-                ))
+                let limit = max(1, settings.maxItems)
+                if loaded.count > limit {
+                    let dropped = loaded[limit...]
+                    deleteImageFiles(for: dropped)
+                    loaded = Array(loaded.prefix(limit))
+                    didChange = true
+                }
+                items = loaded
             }
-            items = loaded
         }
         removeOrphanedImageFiles()
-        if didMigrate { save() }
+        if didChange { save() }
         pruneExpiredItems()
     }
 }

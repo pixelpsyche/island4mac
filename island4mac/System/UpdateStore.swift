@@ -66,6 +66,7 @@ final class UpdateStore: ObservableObject {
     private let logger = Logger(subsystem: Log.subsystem, category: "UpdateStore")
 
     private var scheduleTask: Task<Void, Never>?
+    private var wakeTask: Task<Void, Never>?
     private var installTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private var settingsCancellable: AnyCancellable?
@@ -165,7 +166,7 @@ final class UpdateStore: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.handleWake()
             }
         }
@@ -173,7 +174,7 @@ final class UpdateStore: ObservableObject {
         settingsCancellable = SettingsDefaults.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.syncScheduleWithPreference()
                 }
             }
@@ -185,13 +186,26 @@ final class UpdateStore: ObservableObject {
         started = false
         scheduleTask?.cancel()
         scheduleTask = nil
+        wakeTask?.cancel()
+        wakeTask = nil
         installTask?.cancel()
         installTask = nil
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        settingsCancellable?.cancel()
         settingsCancellable = nil
+    }
+
+    deinit {
+        scheduleTask?.cancel()
+        wakeTask?.cancel()
+        installTask?.cancel()
+        settingsCancellable?.cancel()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
     }
 
     // MARK: - Actions
@@ -314,6 +328,8 @@ final class UpdateStore: ObservableObject {
         } else {
             scheduleTask?.cancel()
             scheduleTask = nil
+            wakeTask?.cancel()
+            wakeTask = nil
         }
     }
 
@@ -323,9 +339,13 @@ final class UpdateStore: ObservableObject {
         scheduleTask = Task { [weak self] in
             try? await Task.sleep(for: Self.launchCheckDelay, tolerance: .seconds(2))
             while !Task.isCancelled {
-                guard let self else { return }
-                if self.autoCheckEnabled {
-                    await self.checkNow(userInitiated: false)
+                // Scope strong `self` strictly to the check so `UpdateStore` isn't retained across the 6-hour sleep
+                if let self {
+                    if self.autoCheckEnabled {
+                        await self.checkNow(userInitiated: false)
+                    }
+                } else {
+                    return
                 }
                 let tolerance = min(1800.0, max(1.0, interval * 0.1))
                 try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(tolerance))
@@ -338,9 +358,12 @@ final class UpdateStore: ObservableObject {
         if let lastCheckedAt, Date().timeIntervalSince(lastCheckedAt) < checkInterval {
             return
         }
-        Task { [weak self] in
+        wakeTask?.cancel()
+        wakeTask = Task { [weak self] in
             try? await Task.sleep(for: Self.wakeCheckDelay, tolerance: .seconds(5))
-            guard let self, !Task.isCancelled, self.autoCheckEnabled else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.wakeTask = nil
+            guard self.started, self.autoCheckEnabled else { return }
             await self.checkNow(userInitiated: false)
         }
     }

@@ -13,22 +13,25 @@ final class ShelfStore: ObservableObject {
 
     init(folder: URL) {
         persistence = ShelfPersistenceService(folder: folder)
-        items = persistence.load()
+        let loaded = persistence.load()
+        items = loaded.count > maxItems ? Array(loaded.prefix(maxItems)) : loaded
     }
 
     var isEmpty: Bool { items.isEmpty }
 
     /// Puts files (paths) and links on the shelf, newest first, skipping ones already on it
     func add(paths: [String] = [], urls: [String] = []) {
-        let new = paths.map { URL(fileURLWithPath: $0) } + urls.compactMap(URL.init(string:))
-        for url in new where !items.contains(where: { $0.url == url }) {
-            let bookmarkData = url.isFileURL
-                ? try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-                : nil
-            items.insert(ShelfItem(url: url, bookmarkData: bookmarkData), at: 0)
+        autoreleasepool {
+            let new = paths.map { URL(fileURLWithPath: $0) } + urls.compactMap(URL.init(string:))
+            for url in new where !items.contains(where: { $0.url == url }) {
+                let bookmarkData = url.isFileURL
+                    ? try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+                    : nil
+                items.insert(ShelfItem(url: url, bookmarkData: bookmarkData), at: 0)
+            }
+            if items.count > maxItems { items = Array(items.prefix(maxItems)) }
+            persistence.save(items)
         }
-        if items.count > maxItems { items = Array(items.prefix(maxItems)) }
-        persistence.save(items)
     }
 
     func removeItem(_ itemID: UUID) {
@@ -37,19 +40,28 @@ final class ShelfStore: ObservableObject {
     }
 
     func clearAll() {
-        items.removeAll()
+        items.removeAll(keepingCapacity: false)
         persistence.save(items)
     }
 
-    /// Where the item is now: its bookmark follows a file that moved
+    /// Where the item is now: its bookmark follows a file that moved, refreshing stale bookmarks in place
     func resolveFileURL(for item: ShelfItem) -> URL? {
-        if let data = item.bookmarkData {
-            var isStale = false
-            if let resolved = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
-                                       bookmarkDataIsStale: &isStale) {
-                return resolved
+        autoreleasepool {
+            if let data = item.bookmarkData {
+                var isStale = false
+                if let resolved = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
+                                           bookmarkDataIsStale: &isStale) {
+                    if isStale || resolved != item.url, let index = items.firstIndex(where: { $0.id == item.id }) {
+                        items[index].url = resolved
+                        if let refreshed = try? resolved.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
+                            items[index].bookmarkData = refreshed
+                        }
+                        persistence.save(items)
+                    }
+                    return resolved
+                }
             }
+            return item.url
         }
-        return item.url
     }
 }

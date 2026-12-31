@@ -14,7 +14,11 @@ struct SettingsKey<T> {
 /// none is deleted, not kept for later
 final class SettingsDefaults: ObservableObject {
     static let shared = SettingsDefaults()
-    private init() {}
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
 
     /// Sent before any setting changes, so SwiftUI views that observe the store redraw
     let objectWillChange = ObservableObjectPublisher()
@@ -42,7 +46,7 @@ final class SettingsDefaults: ObservableObject {
 
     // MARK: - Appearance
     /// IslandTheme raw value
-    static let islandTheme = SettingsKey(key: "islandTheme", defaultValue: IslandTheme.standard.rawValue)
+    static let islandTheme = SettingsKey(key: "islandTheme", defaultValue: IslandTheme.glass.rawValue)
     static let islandBackgroundColor = SettingsKey(key: "islandBackgroundColor", defaultValue: "black")
     static let cornerRadiusScaling = SettingsKey(key: "cornerRadiusScaling", defaultValue: 1.0)
 
@@ -62,13 +66,13 @@ final class SettingsDefaults: ObservableObject {
     static let pluginIndexURL = SettingsKey(key: "pluginIndexURL", defaultValue: "https://raw.githubusercontent.com/pixelpsyche/island4mac/main/plugins/index.json")
 
     func get<T>(_ key: SettingsKey<T>) -> T {
-        if let value = UserDefaults.standard.object(forKey: key.key) as? T { return value }
+        if let value = defaults.object(forKey: key.key) as? T { return value }
         return key.defaultValue
     }
 
     func set<T>(_ key: SettingsKey<T>, value: T) {
         objectWillChange.send()
-        UserDefaults.standard.set(value, forKey: key.key)
+        defaults.set(value, forKey: key.key)
         if key.key == Self.launchAtLogin.key, let enabled = value as? Bool {
             setLaunchAtLogin(enabled)
         }
@@ -88,10 +92,10 @@ final class SettingsDefaults: ObservableObject {
     }
 
     func resolveTheme() -> IslandTheme {
-        IslandTheme(rawValue: get(SettingsDefaults.islandTheme)) ?? .standard
+        IslandTheme(rawValue: get(SettingsDefaults.islandTheme)) ?? .glass
     }
 
-    /// The default theme's background, from its name
+    /// The Solid theme's background, from its name
     func resolveBackgroundColor() -> Color {
         switch get(SettingsDefaults.islandBackgroundColor).lowercased() {
         case "darkgray": return Color(white: 0.1)

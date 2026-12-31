@@ -9,7 +9,7 @@ import os
 final class AdminAccessStore: ObservableObject {
     static let shared = AdminAccessStore(defaults: .standard, secrets: KeychainService())
 
-    struct Result: Equatable {
+    nonisolated struct Result: Equatable {
         let status: Int32
         let output: String
         let error: String
@@ -75,46 +75,78 @@ final class AdminAccessStore: ObservableObject {
         return await runner(command, input, password, timeout)
     }
 
+    private nonisolated static let maxOutputBytes = 1024 * 1024
+
+    /// Reads up to `limit` bytes from a pipe and drains any excess so the child process never blocks on SIGPIPE.
+    private nonisolated static func readBounded(from handle: FileHandle, limit: Int) -> Data {
+        var result = Data()
+        while true {
+            let chunk: Data? = autoreleasepool {
+                try? handle.read(upToCount: 16 * 1024)
+            }
+            guard let chunk, !chunk.isEmpty else { break }
+            let remaining = limit - result.count
+            if remaining > 0 {
+                result.append(chunk.prefix(remaining))
+            }
+        }
+        return result
+    }
+
     /// `sudo -S -k -p '' -- command…`, the password (then `input`) on its stdin. sudo's own refusals are told apart from
     /// the program's failure so Settings can say "wrong password" rather than show a stack of stderr
     nonisolated static let sudo: Runner = { command, input, password, timeout in
         await Task.detached {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-            process.arguments = ["-S", "-k", "-p", "", "--"] + command
-            let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            process.standardError = stderr
-            do {
-                try process.run()
-            } catch {
-                return Result.refused("couldn't start sudo: \(error.localizedDescription)")
-            }
-            stdin.fileHandleForWriting.write(Data((password + "\n" + (input ?? "")).utf8))
-            try? stdin.fileHandleForWriting.close()
-            let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-            let group = DispatchGroup()
-            nonisolated(unsafe) var outData = Data()
-            group.enter()
-            DispatchQueue.global().async { outData = stdout.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-            let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-            group.wait()
-            process.waitUntilExit()
-            let timedOut = deadline.isCancelled == false && !process.isRunning && process.terminationReason == .uncaughtSignal
-            deadline.cancel()
-            let error = String(decoding: errData, as: UTF8.self)
-            if timedOut { return Result.refused("timed out after \(Int(timeout)) seconds") }
-            if process.terminationStatus != 0 {
-                if error.contains("incorrect password") || error.contains("Sorry, try again") || error.contains("no password was provided") {
-                    return Result.refused("wrong administrator password (Settings > Plugins)")
+            autoreleasepool {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+                process.arguments = ["-S", "-k", "-p", "", "--"] + command
+                let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+                process.standardInput = stdin
+                process.standardOutput = stdout
+                process.standardError = stderr
+                defer {
+                    try? stdin.fileHandleForWriting.close()
+                    try? stdin.fileHandleForReading.close()
+                    try? stdout.fileHandleForReading.close()
+                    try? stdout.fileHandleForWriting.close()
+                    try? stderr.fileHandleForReading.close()
+                    try? stderr.fileHandleForWriting.close()
                 }
-                if error.contains("not in the sudoers") || error.contains("is not allowed") {
-                    return Result.refused("this account isn't an administrator")
+                do {
+                    try process.run()
+                } catch {
+                    return Result.refused("couldn't start sudo: \(error.localizedDescription)")
                 }
+                try? stdin.fileHandleForWriting.write(contentsOf: Data((password + "\n" + (input ?? "")).utf8))
+                try? stdin.fileHandleForWriting.close()
+                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                defer { deadline.cancel() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+                let group = DispatchGroup()
+                nonisolated(unsafe) var outData = Data()
+                group.enter()
+                DispatchQueue.global().async {
+                    outData = readBounded(from: stdout.fileHandleForReading, limit: maxOutputBytes)
+                    group.leave()
+                }
+                let errData = readBounded(from: stderr.fileHandleForReading, limit: maxOutputBytes)
+                group.wait()
+                process.waitUntilExit()
+                let timedOut = deadline.isCancelled == false && !process.isRunning && process.terminationReason == .uncaughtSignal
+                deadline.cancel()
+                let error = String(decoding: errData, as: UTF8.self)
+                if timedOut { return Result.refused("timed out after \(Int(timeout)) seconds") }
+                if process.terminationStatus != 0 {
+                    if error.contains("incorrect password") || error.contains("Sorry, try again") || error.contains("no password was provided") {
+                        return Result.refused("wrong administrator password (Settings > Plugins)")
+                    }
+                    if error.contains("not in the sudoers") || error.contains("is not allowed") {
+                        return Result.refused("this account isn't an administrator")
+                    }
+                }
+                return Result(status: process.terminationStatus, output: String(decoding: outData, as: UTF8.self), error: error)
             }
-            return Result(status: process.terminationStatus, output: String(decoding: outData, as: UTF8.self), error: error)
         }.value
     }
 }

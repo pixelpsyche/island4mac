@@ -29,9 +29,11 @@ final class MenuBarSpace {
             watchTimer?.invalidate()
             watchTimer = nil
             guard isWatching, !BuildConfig.isRunningUnitTests else { return }
-            watchTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.measure() }
+            let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.measure() }
             }
+            timer.tolerance = 0.5
+            watchTimer = timer
         }
     }
 
@@ -40,26 +42,65 @@ final class MenuBarSpace {
     /// Apps that had status icons at the last full scan; nil: scan every app next time
     private var appsWithStatusItems: Set<pid_t>?
     private var watchTimer: Timer?
-    private var observers: [Any] = []
+    private var remeasureTask: Task<Void, Never>?
+    private var measureTask: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
     private var ownerObservation: NSKeyValueObservation?
 
     private init() {
         // Unit tests run inside the app: they set the spans themselves instead of reading this Mac's menu bar
         guard !BuildConfig.isRunningUnitTests else { return }
         ownerObservation = NSWorkspace.shared.observe(\.menuBarOwningApplication) { [weak self] _, _ in
-            Task { @MainActor in self?.measureNowAndAgainShortly() }
+            Task { @MainActor [weak self] in self?.measureNowAndAgainShortly() }
         }
         // Apps add their status icons when they launch and take them away when they quit
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     self?.appsWithStatusItems = nil
                     self?.measureNowAndAgainShortly()
                 }
             })
         }
         measure()
+    }
+
+    /// Stops timers, pending measurement tasks, KVO, and workspace observers on shutdown
+    func stop() {
+        isWatching = false
+        watchTimer?.invalidate()
+        watchTimer = nil
+        remeasureTask?.cancel()
+        remeasureTask = nil
+        measureTask?.cancel()
+        measureTask = nil
+        isMeasuring = false
+        ownerObservation?.invalidate()
+        ownerObservation = nil
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+        observers.removeAll()
+    }
+
+    deinit {
+        remeasureTask?.cancel()
+        measureTask?.cancel()
+        ownerObservation?.invalidate()
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+        if let timer = watchTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                nonisolated(unsafe) let detachedTimer = timer
+                DispatchQueue.main.async { detachedTimer.invalidate() }
+            }
+        }
     }
 
     /// Free width left and right of the notch on `screen`, up to the nearest menu or status icon; nil where it isn't known
@@ -104,9 +145,12 @@ final class MenuBarSpace {
     private func measureNowAndAgainShortly() {
         measure()
         // Some apps only fill in their menus once they are in front, and add status icons a moment after launching
-        Task { @MainActor in
+        remeasureTask?.cancel()
+        remeasureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            measure()
+            guard !Task.isCancelled, let self else { return }
+            self.remeasureTask = nil
+            self.measure()
         }
     }
 
@@ -115,19 +159,27 @@ final class MenuBarSpace {
         isMeasuring = true
         let ownPID = ProcessInfo.processInfo.processIdentifier
         // Our own app has no menus of its own in the menu bar; keep the last app's while it's in front
-        let menuOwner = NSWorkspace.shared.menuBarOwningApplication.map(\.processIdentifier).flatMap { $0 == ownPID ? nil : $0 }
-        let scanned = appsWithStatusItems.map(Array.init) ?? NSWorkspace.shared.runningApplications.map(\.processIdentifier)
+        let (menuOwner, scanned): (pid_t?, [pid_t]) = autoreleasepool {
+            let owner = NSWorkspace.shared.menuBarOwningApplication.map(\.processIdentifier).flatMap { $0 == ownPID ? nil : $0 }
+            let pids = appsWithStatusItems.map(Array.init) ?? NSWorkspace.shared.runningApplications.map(\.processIdentifier)
+            return (owner, pids)
+        }
         let isFullScan = appsWithStatusItems == nil
         // Accessibility calls wait on the other apps; keep them off the main thread
-        Task.detached(priority: .userInitiated) { [weak self] in
+        measureTask?.cancel()
+        measureTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
             let menus = menuOwner.map { Self.frames(of: kAXMenuBarAttribute, in: [$0]).frames }
+            guard !Task.isCancelled else { return }
             let statusItems = Self.frames(of: "AXExtrasMenuBar", in: scanned)
+            guard !Task.isCancelled else { return }
             await self?.finishMeasuring(menus: menus, statusItems: statusItems, isFullScan: isFullScan)
         }
     }
 
     private func finishMeasuring(menus: [CGRect]?, statusItems: (frames: [CGRect], apps: Set<pid_t>), isFullScan: Bool) {
         isMeasuring = false
+        measureTask = nil
         measuredAt = Date()
         if isFullScan { appsWithStatusItems = statusItems.apps }
         statusItemFrames = statusItems.frames
@@ -146,22 +198,25 @@ final class MenuBarSpace {
     nonisolated private static func frames(of menuBarAttribute: String, in pids: [pid_t]) -> (frames: [CGRect], apps: Set<pid_t>) {
         let results = FramesCollector()
         DispatchQueue.concurrentPerform(iterations: pids.count) { index in
-            let pid = pids[index]
-            let app = AXUIElementCreateApplication(pid)
-            // A busy app must not keep the island waiting
-            AXUIElementSetMessagingTimeout(app, 0.3)
-            guard let bar: AXUIElement = attribute(menuBarAttribute, of: app),
-                  let items: [AXUIElement] = attribute(kAXChildrenAttribute, of: bar) else { return }
-            let frames = items.compactMap { item -> CGRect? in
-                guard let position: AXValue = attribute(kAXPositionAttribute, of: item),
-                      let size: AXValue = attribute(kAXSizeAttribute, of: item) else { return nil }
-                var origin = CGPoint.zero
-                var extent = CGSize.zero
-                guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent),
-                      extent.width > 0 else { return nil }
-                return CGRect(origin: origin, size: extent)
+            // Drain bridged CFArray/AXUIElement/AXValue objects on every GCD worker iteration
+            autoreleasepool {
+                let pid = pids[index]
+                let app = AXUIElementCreateApplication(pid)
+                // A busy app must not keep the island waiting
+                AXUIElementSetMessagingTimeout(app, 0.3)
+                guard let bar: AXUIElement = attribute(menuBarAttribute, of: app),
+                      let items: [AXUIElement] = attribute(kAXChildrenAttribute, of: bar) else { return }
+                let frames = items.compactMap { item -> CGRect? in
+                    guard let position: AXValue = attribute(kAXPositionAttribute, of: item),
+                          let size: AXValue = attribute(kAXSizeAttribute, of: item) else { return nil }
+                    var origin = CGPoint.zero
+                    var extent = CGSize.zero
+                    guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent),
+                          extent.width > 0 else { return nil }
+                    return CGRect(origin: origin, size: extent)
+                }
+                results.add(frames, from: pid)
             }
-            results.add(frames, from: pid)
         }
         return results.result
     }

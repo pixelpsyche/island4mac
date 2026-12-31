@@ -28,6 +28,11 @@ final class ClipboardMonitor {
         self.store = store
     }
 
+    deinit {
+        timer?.invalidate()
+        timer = nil
+    }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -76,21 +81,21 @@ final class ClipboardMonitor {
     }
 
     private func checkClipboard() {
-        let pasteboard = NSPasteboard.general
-        let changeCount = pasteboard.changeCount
-        guard changeCount != lastChangeCount else {
-            if currentInterval != Self.idleInterval, Date().timeIntervalSince(lastChangeDate) >= Self.idleAfter {
-                scheduleTimer(interval: Self.idleInterval)
-            }
-            return
-        }
-        lastChangeCount = changeCount
-        lastChangeDate = Date()
-        if currentInterval != Self.activeInterval, isRunning, !isPaused {
-            scheduleTimer(interval: Self.activeInterval)
-        }
-
         autoreleasepool {
+            let pasteboard = NSPasteboard.general
+            let changeCount = pasteboard.changeCount
+            guard changeCount != lastChangeCount else {
+                if currentInterval != Self.idleInterval, Date().timeIntervalSince(lastChangeDate) >= Self.idleAfter {
+                    scheduleTimer(interval: Self.idleInterval)
+                }
+                return
+            }
+            lastChangeCount = changeCount
+            lastChangeDate = Date()
+            if currentInterval != Self.activeInterval, isRunning, !isPaused {
+                scheduleTimer(interval: Self.activeInterval)
+            }
+
             guard let types = pasteboard.types, !types.isEmpty else { return }
             let frontmost = NSWorkspace.shared.frontmostApplication
             let bundleID = frontmost?.bundleIdentifier
@@ -103,12 +108,17 @@ final class ClipboardMonitor {
                 return
             }
 
-            if types.contains(.tiff), let tiffData = pasteboard.data(forType: .tiff),
-               let bitmap = NSBitmapImageRep(data: tiffData),
-               let pngData = bitmap.representation(using: .png, properties: [:]) {
-                store.addItem(content: "[Image]", type: .image, sourceBundleID: bundleID, sourceAppName: appName, imageData: pngData)
-                onCopy()
-                return
+            if types.contains(.tiff) {
+                let pngData: Data? = autoreleasepool {
+                    guard let tiffData = pasteboard.data(forType: .tiff),
+                          let bitmap = NSBitmapImageRep(data: tiffData) else { return nil }
+                    return bitmap.representation(using: .png, properties: [:])
+                }
+                if let pngData, !pngData.isEmpty {
+                    store.addItem(content: "[Image]", type: .image, sourceBundleID: bundleID, sourceAppName: appName, imageData: pngData)
+                    onCopy()
+                    return
+                }
             }
 
             if types.contains(.string), let string = pasteboard.string(forType: .string) {

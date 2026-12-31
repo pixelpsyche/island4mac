@@ -12,8 +12,14 @@ final class ClipboardNativeDriver: NativePluginDriver {
     private var monitor: ClipboardMonitor?
     private var itemsCancellable: AnyCancellable?
     private var relativeTimeTimer: Timer?
+    private var lastImagePaths = Set<String>()
     private var isVisible = false
     private var isSuspended = false
+
+    deinit {
+        relativeTimeTimer?.invalidate()
+        relativeTimeTimer = nil
+    }
 
     func start(context: NativePluginContext) {
         self.context = context
@@ -51,6 +57,10 @@ final class ClipboardNativeDriver: NativePluginDriver {
         monitor = nil
         store?.stop()
         store = nil
+        for path in lastImagePaths {
+            PluginImageLoader.shared.remove(.file(path))
+        }
+        lastImagePaths.removeAll(keepingCapacity: false)
         context = nil
         isVisible = false
         isSuspended = false
@@ -116,7 +126,12 @@ final class ClipboardNativeDriver: NativePluginDriver {
     private func emitContent() {
         guard let context, let store else { return }
         let items = store.items
+        var currentImagePaths = Set<String>()
         guard !items.isEmpty else {
+            for path in lastImagePaths {
+                PluginImageLoader.shared.remove(.file(path))
+            }
+            lastImagePaths.removeAll(keepingCapacity: false)
             context.emit(.clear(.cards))
             context.emit(.clear(.buttons))
             return
@@ -126,6 +141,7 @@ final class ClipboardNativeDriver: NativePluginDriver {
             let id = item.id.uuidString
             let preview: PluginCardPreview
             if item.type == .image, let file = store.imageFile(for: item) {
+                currentImagePaths.insert(file.path)
                 preview = .image(.file(file.path))
             } else {
                 preview = .text(item.content)
@@ -142,6 +158,10 @@ final class ClipboardNativeDriver: NativePluginDriver {
                 state: nil
             )
         }
+        for stalePath in lastImagePaths.subtracting(currentImagePaths) {
+            PluginImageLoader.shared.remove(.file(stalePath))
+        }
+        lastImagePaths = currentImagePaths
         context.emit(.cards(cards))
         context.emit(.buttons([PluginButton(id: "clear", title: "Clear", symbol: "trash", confirm: nil)]))
     }

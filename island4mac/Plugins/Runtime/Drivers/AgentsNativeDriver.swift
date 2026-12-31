@@ -23,6 +23,11 @@ final class AgentsNativeDriver: NativePluginDriver {
     private var tickTimer: Timer?
     private var tickInterval: TimeInterval = 0
 
+    deinit {
+        tickTimer?.invalidate()
+        tickTimer = nil
+    }
+
     private var store: AgentSessionStore { AgentsCoreService.shared.store }
 
     func start(context: NativePluginContext) {
@@ -63,8 +68,8 @@ final class AgentsNativeDriver: NativePluginDriver {
     func stop() {
         invalidateTickTimer()
         AgentsCoreService.shared.stop()
-        picked.removeAll()
-        questionIndex.removeAll()
+        picked.removeAll(keepingCapacity: false)
+        questionIndex.removeAll(keepingCapacity: false)
         note = nil
         context = nil
         isVisible = false
@@ -268,8 +273,23 @@ final class AgentsNativeDriver: NativePluginDriver {
 
     // MARK: - Rendering
 
+    private func prunePromptUIState() {
+        let activeKeys = Set(store.pendingPrompts.map { $0.id.uuidString })
+        if activeKeys.isEmpty {
+            if !picked.isEmpty { picked.removeAll(keepingCapacity: false) }
+            if !questionIndex.isEmpty { questionIndex.removeAll(keepingCapacity: false) }
+        } else {
+            picked = picked.filter { key, _ in
+                guard let promptKey = key.split(separator: "|", maxSplits: 1).first else { return false }
+                return activeKeys.contains(String(promptKey))
+            }
+            questionIndex = questionIndex.filter { activeKeys.contains($0.key) }
+        }
+    }
+
     private func emitContent() {
         guard let context else { return }
+        prunePromptUIState()
         let now = Date()
 
         // 1. Compact notch region

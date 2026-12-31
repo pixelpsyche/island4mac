@@ -3,10 +3,10 @@ import SwiftUI
 import Combine
 
 @MainActor
-public final class SettingsWindowController: NSObject {
+public final class SettingsWindowController: NSObject, NSWindowDelegate {
     public static let shared = SettingsWindowController()
     
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     
     private override init() {}
     
@@ -39,6 +39,7 @@ public final class SettingsWindowController: NSObject {
             w.contentViewController = hostingController
             w.isReleasedWhenClosed = false
             w.titlebarAppearsTransparent = true
+            w.delegate = self
             
             // Creating a nice toolbar appearance like System Settings
             w.toolbarStyle = .preference
@@ -49,6 +50,16 @@ public final class SettingsWindowController: NSObject {
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows])
+    }
+
+    /// Tear down the hosting hierarchy and release the window backing store on close so Settings consumes zero idle RAM
+    @objc public func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        closing.delegate = nil
+        closing.contentViewController = nil
+        closing.contentView = nil
+        window = nil
+        IslandController.shared.scheduleIdlePurgeIfNeeded()
     }
 }
 

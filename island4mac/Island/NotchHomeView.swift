@@ -72,10 +72,11 @@ struct NotchHomeView: View {
         guard settings.get(SettingsDefaults.enableGestures) else { return }
         switch direction {
         case .down where !isExpanded:
-            openIsland()
+            openIsland(withHaptic: true)
         case .up where isExpanded && !appState.isDraggingOver:
             hoverTask?.cancel()
             appState.isPeekingNotch = false
+            Haptics.islandTransition()
             withAnimation(closeAnimation) {
                 appState.deactivateIsland()
             }
@@ -142,6 +143,11 @@ struct NotchHomeView: View {
         .onHover { hovering in
             handleHover(hovering)
         }
+        .onChange(of: appState.isDraggingOver) { _, isDraggingOver in
+            if isDraggingOver {
+                Haptics.dropSnap()
+            }
+        }
         .offset(x: islandOffset)
         .animation(isExpanded ? openAnimation : closeAnimation, value: isExpanded)
         // Each tab has its own open size
@@ -150,10 +156,13 @@ struct NotchHomeView: View {
     }
 
     /// Opens the island; when a high-priority plugin (an agent at work) shows beside the notch, on its tab
-    private func openIsland() {
+    private func openIsland(withHaptic: Bool = false) {
         if appState.showsLiveActivity, appState.liveActivity == .priorityPlugin, let plugin = PluginStore.shared.priorityPlugin {
             let tab = IslandTab.tab(forPlugin: plugin.manifest.id)
             if TabStore.shared.isEnabled(tab) { appState.currentSection = tab }
+        }
+        if withHaptic {
+            Haptics.islandTransition()
         }
         withAnimation(openAnimation) {
             appState.activateIsland(reason: .userExpanded)
@@ -197,10 +206,6 @@ struct NotchHomeView: View {
             // Paused music shows beside the notch while the pointer is on it
             appState.isPeekingNotch = true
 
-            if settings.get(SettingsDefaults.enableHaptics) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-
             guard settings.get(SettingsDefaults.openNotchOnHover) else { return }
             let delay = settings.get(SettingsDefaults.minimumHoverDuration)
             let nanos = UInt64(max(0, delay) * 1_000_000_000)
@@ -211,7 +216,7 @@ struct NotchHomeView: View {
                 guard isHovering else { return }
                 guard appState.islandMode == .compact else { return }
 
-                openIsland()
+                openIsland(withHaptic: true)
             }
         } else {
             hoverTask = Task { @MainActor in

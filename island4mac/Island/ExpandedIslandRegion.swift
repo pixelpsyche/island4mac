@@ -171,7 +171,6 @@ struct ExpandedIslandRegion: View {
             withAnimation(boringInteractiveSpring) {
                 appState.currentSection = section
             }
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 }

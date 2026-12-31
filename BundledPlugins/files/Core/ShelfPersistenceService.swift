@@ -19,13 +19,17 @@ struct ShelfPersistenceService {
     }()
 
     func save(_ items: [ShelfItem]) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard let data = try? Self.encoder.encode(items) else { return }
-        try? data.write(to: file, options: .atomic)
+        autoreleasepool {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard let data = try? Self.encoder.encode(items) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     func load() -> [ShelfItem] {
-        guard let data = try? Data(contentsOf: file), let items = try? Self.decoder.decode([ShelfItem].self, from: data) else { return [] }
-        return items
+        autoreleasepool {
+            guard let data = try? Data(contentsOf: file), let items = try? Self.decoder.decode([ShelfItem].self, from: data) else { return [] }
+            return items
+        }
     }
 }

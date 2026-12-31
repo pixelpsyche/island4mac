@@ -307,12 +307,25 @@ final class AgentSessionStore: ObservableObject {
     static let finishedDisplayDuration: TimeInterval = 8
     /// Maximum number of retained sessions so long marathons never bloat memory
     static let maxRetainedSessions = 20
+    /// Maximum number of queued prompts so floods never leak open socket fds or unbounded memory
+    static let maxPendingPrompts = 20
     /// Sessions that have been quiet this long are dropped
     private let staleAfter: TimeInterval = 12 * 60 * 60
 
     private var liveRefreshTask: Task<Void, Never>?
     private var pruneTimer: Timer?
     private var pruningEnabled = false
+
+    deinit {
+        pruneTimer?.invalidate()
+        pruneTimer = nil
+        liveRefreshTask?.cancel()
+        liveRefreshTask = nil
+        for pending in replies.values {
+            pending.reply.close()
+        }
+        replies.removeAll()
+    }
 
     /// Called when a session's status changes, e.g. to play a sound when an agent needs you
     var onStatusChange: ((_ session: AgentSession, _ previous: AgentSession.Status?) -> Void)?
@@ -413,6 +426,10 @@ final class AgentSessionStore: ObservableObject {
                 toolName: event.toolName,
                 toolInputJSON: event.toolInputJSON
             )
+            while pendingPrompts.count >= Self.maxPendingPrompts {
+                let evicted = pendingPrompts.removeFirst()
+                replies.removeValue(forKey: evicted.id)?.reply.close()
+            }
             if let reply {
                 replies[prompt.id] = PendingReply(reply: reply, toolInput: event.toolInputJSON, permissionSuggestions: event.permissionSuggestionsJSON)
             }
@@ -478,6 +495,8 @@ final class AgentSessionStore: ObservableObject {
         pruningEnabled = false
         pruneTimer?.invalidate()
         pruneTimer = nil
+        liveRefreshTask?.cancel()
+        liveRefreshTask = nil
     }
 
     private func syncPruningTimer() {
@@ -499,6 +518,7 @@ final class AgentSessionStore: ObservableObject {
             if let pid = session.agentPID, !isAlive(pid) { return false }
             return now.timeIntervalSince(session.updatedAt) < staleAfter
         }
+        removePrompts { now.timeIntervalSince($0.askedAt) >= staleAfter }
         if kept.count != sessions.count {
             publish(kept, now: now)
         } else {
@@ -538,6 +558,7 @@ final class AgentSessionStore: ObservableObject {
 
         // Look again when the next finished turn is due to leave the notch
         liveRefreshTask?.cancel()
+        liveRefreshTask = nil
         let nextExpiry = sessions
             .compactMap { $0.finishedAt?.addingTimeInterval(Self.finishedDisplayDuration) }
             .filter { $0 > now }

@@ -105,7 +105,7 @@ nonisolated struct UpdateClient: Sendable {
         if let etag, !etag.isEmpty {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetchData(for: request)
         let http = response as? HTTPURLResponse
         let responseETag = http?.value(forHTTPHeaderField: "ETag")
 
@@ -190,10 +190,10 @@ nonisolated struct UpdateClient: Sendable {
             // ditto keeps the bundle exactly as signed
             try await run("/usr/bin/ditto", [found.path, staged.path])
         } catch {
-            try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"])
+            try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"], cancellable: false)
             throw error
         }
-        try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"])
+        try? await run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"], cancellable: false)
         try Task.checkCancellation()
 
         try Self.checkSignature(of: staged)
@@ -301,15 +301,36 @@ nonisolated struct UpdateClient: Sendable {
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
-            let chunk = try handle.read(upToCount: 64 * 1024)
-            guard let chunk, !chunk.isEmpty else { break }
-            hasher.update(data: chunk)
+            // Drain bridged NSData from FileHandle.read on each chunk so large DMGs stay at ~64 KB peak memory
+            let didRead = try autoreleasepool { () -> Bool in
+                let chunk = try handle.read(upToCount: 64 * 1024)
+                guard let chunk, !chunk.isEmpty else { return false }
+                hasher.update(data: chunk)
+                return true
+            }
+            if !didRead { break }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Uses a short-lived ephemeral session with no URLCache when using the default shared session,
+    /// while preserving custom injected sessions (e.g. URLProtocol mocks in unit tests).
+    private func fetchData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard session === URLSession.shared else {
+            return try await session.data(for: request)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let ephemeral = URLSession(configuration: config)
+        defer { ephemeral.finishTasksAndInvalidate() }
+        return try await ephemeral.data(for: request)
+    }
+
     private func verifyChecksum(of dmg: URL, checksumURL: URL, assetName: String) async throws {
-        let (data, response) = try await session.data(from: checksumURL)
+        var request = URLRequest(url: checksumURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await fetchData(for: request)
         if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
             throw UpdateError.http(status)
         }
@@ -332,20 +353,26 @@ nonisolated struct UpdateClient: Sendable {
         let config: URLSessionConfiguration = (session === URLSession.shared)
             ? .ephemeral
             : (session.configuration.copy() as? URLSessionConfiguration ?? .ephemeral)
+        config.urlCache = nil
         let delegate = DownloadDelegate(destination: destination, onProgress: onProgress)
         let downloadSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { downloadSession.finishTasksAndInvalidate() }
 
         let taskBox = DownloadTaskBox()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                delegate.continuation = continuation
-                let task = downloadSession.downloadTask(with: url)
-                taskBox.set(task)
-                task.resume()
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    delegate.setContinuation(continuation)
+                    let task = downloadSession.downloadTask(with: url)
+                    taskBox.set(task)
+                    task.resume()
+                }
+            } onCancel: {
+                taskBox.cancel()
             }
-        } onCancel: {
-            taskBox.cancel()
+        } catch {
+            downloadSession.invalidateAndCancel()
+            throw error
         }
     }
 
@@ -365,21 +392,62 @@ nonisolated struct UpdateClient: Sendable {
         guard status == errSecSuccess else { throw UpdateError.untrusted(status) }
     }
 
-    private func run(_ tool: String, _ arguments: [String]) async throws {
-        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: tool)
-            process.arguments = arguments
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do { try process.run() } catch { continuation.resume(throwing: error) }
+    private func run(_ tool: String, _ arguments: [String], cancellable: Bool = true) async throws {
+        let processBox = ProcessBox()
+        let status: Int32 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: tool)
+                process.arguments = arguments
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                process.terminationHandler = { finished in
+                    finished.terminationHandler = nil
+                    continuation.resume(returning: finished.terminationStatus)
+                }
+                do {
+                    try process.run()
+                    processBox.set(process)
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            if cancellable {
+                processBox.terminate()
+            }
+        }
+        if cancellable {
+            try Task.checkCancellation()
         }
         guard status == 0 else { throw UpdateError.toolFailed(URL(fileURLWithPath: tool).lastPathComponent, status) }
     }
 }
 
 // MARK: - Streaming Download Delegate
+
+private nonisolated final class ProcessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var terminated = false
+
+    func set(_ process: Process) {
+        lock.lock()
+        self.process = process
+        let shouldTerminate = terminated
+        lock.unlock()
+        if shouldTerminate && process.isRunning { process.terminate() }
+    }
+
+    func terminate() {
+        lock.lock()
+        terminated = true
+        let active = process
+        lock.unlock()
+        if let active, active.isRunning { active.terminate() }
+    }
+}
 
 private nonisolated final class DownloadTaskBox: @unchecked Sendable {
     private let lock = NSLock()
@@ -410,11 +478,17 @@ private nonisolated final class DownloadDelegate: NSObject, URLSessionDownloadDe
     private var lastReportedPercent = -1
     private var moveError: Error?
     private var finished = false
-    var continuation: CheckedContinuation<Void, Error>?
+    private var continuation: CheckedContinuation<Void, Error>?
 
     init(destination: URL, onProgress: @escaping @Sendable (Double?) -> Void) {
         self.destination = destination
         self.onProgress = onProgress
+    }
+
+    func setContinuation(_ continuation: CheckedContinuation<Void, Error>) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
     }
 
     func urlSession(

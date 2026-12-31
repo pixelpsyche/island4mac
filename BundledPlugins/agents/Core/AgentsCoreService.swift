@@ -22,6 +22,10 @@ final class AgentsCoreService {
         self.store = store ?? .shared
     }
 
+    isolated deinit {
+        stop()
+    }
+
     /// Starts listening for hook events on `socketURL` (or `ISLAND_AGENTS_SOCKET`, or the app's
     /// standard Application Support socket) and wires status/prompt callbacks.
     func start(
@@ -41,10 +45,15 @@ final class AgentsCoreService {
             AgentHookInstaller.all.forEach { $0.refreshIfInstalled() }
         }
 
-        let targetStore = store
-        let hookServer = AgentHookServer(socketURL: resolvedSocket) { event, reply in
+        let hookServer = AgentHookServer(socketURL: resolvedSocket) { [weak self] event, reply in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { targetStore.apply(event, reply: reply) }
+                MainActor.assumeIsolated {
+                    guard let self, self.isRunning else {
+                        reply?.close()
+                        return
+                    }
+                    self.store.apply(event, reply: reply)
+                }
             }
         }
         server = hookServer
@@ -55,6 +64,7 @@ final class AgentsCoreService {
         } catch {
             server = nil
             onError?(error)
+            return
         }
 
         store.onStatusChange = { session, previous in

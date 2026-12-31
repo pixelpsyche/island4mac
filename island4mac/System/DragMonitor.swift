@@ -23,9 +23,8 @@ final class DragMonitor {
     
     // MARK: - Private Properties
     
-    private var mouseDownMonitor: Any?
-    private var mouseDraggedMonitor: Any?
-    private var mouseUpMonitor: Any?
+    private var eventMonitor: Any?
+    private var resetRegionWorkItem: DispatchWorkItem?
     
     private var pasteboardChangeCount: Int = -1
     private var isDragging: Bool = false
@@ -51,127 +50,150 @@ final class DragMonitor {
     func startMonitoring() {
         stopMonitoring()
         
-        // Watch mouse down - record the pasteboard state
-        mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-            guard let self = self else { return }
-            self.pasteboardChangeCount = self.dragPasteboard.changeCount
-            self.isDragging = true
-            self.isContentDragging = false
-            self.hasEnteredNotchRegion = false
-            self.didFireDropForCurrentDrag = false
-        }
-        
-        // Watch drag movement - detect entering the notch region (optimized: throttled)
-        mouseDraggedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
-            guard let self = self else { return }
-            guard self.isDragging else { return }
-            
-            // Throttle: don't handle every mouseDragged
-            let now = Date().timeIntervalSinceReferenceDate
-            guard now - self.lastProcessedTime >= self.throttleInterval else { return }
-            self.lastProcessedTime = now
-            
-            let newContent = self.dragPasteboard.changeCount != self.pasteboardChangeCount
-            
-            // Check that content is really being dragged (pasteboard changed + content valid)
-            if newContent && !self.isContentDragging && self.hasValidDragContent() {
-                self.isContentDragging = true
+        // Single global monitor covers mouse down/drag/up to minimize AppKit monitor overhead
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        ) { [weak self] event in
+            guard let self else { return }
+            switch event.type {
+            case .leftMouseDown:
+                self.handleMouseDown()
+            case .leftMouseDragged:
+                self.handleMouseDragged()
+            case .leftMouseUp:
+                self.handleMouseUp()
+            default:
+                break
             }
-            
-            // Only handle position while content is being dragged
-            if self.isContentDragging {
-                let mouseLocation = NSEvent.mouseLocation
-                self.onDragMove?(mouseLocation)
-                
-                // Detect entering/leaving the notch region
-                let containsMouse = self.notchRegion.contains(mouseLocation)
-                if containsMouse && !self.hasEnteredNotchRegion {
-                    self.hasEnteredNotchRegion = true
-                    self.onDragEntersNotchRegion?()
-                } else if !containsMouse && self.hasEnteredNotchRegion {
-                    self.hasEnteredNotchRegion = false
-                    self.onDragExitsNotchRegion?()
-                }
-            }
-        }
-        
-        // Watch mouse up - trigger the fallback drop (if released inside the notch region)
-        mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-            guard let self = self else { return }
-            guard self.isDragging else { return }
-
-            let mouseLocation = NSEvent.mouseLocation
-            let releasedInsideNotch = self.notchRegion.contains(mouseLocation)
-
-            if releasedInsideNotch && self.isContentDragging && !self.didFireDropForCurrentDrag {
-                self.didFireDropForCurrentDrag = true
-
-                let urls = self.extractFileURLsFromDragPasteboard()
-                if !urls.isEmpty { self.onDropInNotchRegion?(urls) }
-            }
-            
-            self.isDragging = false
-            self.isContentDragging = false
-            
-            // Reset the region state after a delay to give the UI time to react
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                self.hasEnteredNotchRegion = false
-            }
-            
-            self.pasteboardChangeCount = -1
         }
     }
     
     func stopMonitoring() {
-        [mouseDownMonitor, mouseDraggedMonitor, mouseUpMonitor].forEach { monitor in
-            if let monitor = monitor {
-                NSEvent.removeMonitor(monitor)
-            }
+        resetRegionWorkItem?.cancel()
+        resetRegionWorkItem = nil
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
         }
-        mouseDownMonitor = nil
-        mouseDraggedMonitor = nil
-        mouseUpMonitor = nil
         isDragging = false
         isContentDragging = false
         hasEnteredNotchRegion = false
+        didFireDropForCurrentDrag = false
+        pasteboardChangeCount = -1
+    }
+
+    // MARK: - Event Handlers
+
+    private func handleMouseDown() {
+        resetRegionWorkItem?.cancel()
+        resetRegionWorkItem = nil
+        pasteboardChangeCount = dragPasteboard.changeCount
+        isDragging = true
+        isContentDragging = false
+        hasEnteredNotchRegion = false
+        didFireDropForCurrentDrag = false
+    }
+
+    private func handleMouseDragged() {
+        guard isDragging else { return }
+
+        // Throttle: don't handle every mouseDragged
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - lastProcessedTime >= throttleInterval else { return }
+        lastProcessedTime = now
+
+        let newContent = dragPasteboard.changeCount != pasteboardChangeCount
+
+        // Check that content is really being dragged (pasteboard changed + content valid)
+        if newContent && !isContentDragging && hasValidDragContent() {
+            isContentDragging = true
+        }
+
+        // Only handle position while content is being dragged
+        if isContentDragging {
+            let mouseLocation = NSEvent.mouseLocation
+            onDragMove?(mouseLocation)
+
+            // Detect entering/leaving the notch region
+            let containsMouse = notchRegion.contains(mouseLocation)
+            if containsMouse && !hasEnteredNotchRegion {
+                hasEnteredNotchRegion = true
+                onDragEntersNotchRegion?()
+            } else if !containsMouse && hasEnteredNotchRegion {
+                hasEnteredNotchRegion = false
+                onDragExitsNotchRegion?()
+            }
+        }
+    }
+
+    private func handleMouseUp() {
+        guard isDragging else { return }
+
+        let mouseLocation = NSEvent.mouseLocation
+        let releasedInsideNotch = notchRegion.contains(mouseLocation)
+
+        if releasedInsideNotch && isContentDragging && !didFireDropForCurrentDrag {
+            didFireDropForCurrentDrag = true
+
+            let urls = extractFileURLsFromDragPasteboard()
+            if !urls.isEmpty { onDropInNotchRegion?(urls) }
+        }
+
+        isDragging = false
+        isContentDragging = false
+        pasteboardChangeCount = -1
+
+        // Reset the region state after a delay to give the UI time to react
+        resetRegionWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.resetRegionWorkItem = nil
+            self?.hasEnteredNotchRegion = false
+        }
+        resetRegionWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: workItem)
     }
     
     // MARK: - Private Helpers
     
     /// Check whether the drag pasteboard holds valid content
     private func hasValidDragContent() -> Bool {
-        let validTypes: [NSPasteboard.PasteboardType] = [
-            .fileURL,
-            NSPasteboard.PasteboardType(UTType.url.identifier),
-            .string
-        ]
-        return dragPasteboard.types?.contains(where: validTypes.contains) ?? false
+        autoreleasepool {
+            let validTypes: [NSPasteboard.PasteboardType] = [
+                .fileURL,
+                NSPasteboard.PasteboardType(UTType.url.identifier),
+                .string
+            ]
+            return dragPasteboard.types?.contains(where: validTypes.contains) ?? false
+        }
     }
 
     private func extractFileURLsFromDragPasteboard() -> [URL] {
-        // Prefer NSURL objects (most reliable for Finder drops)
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingFileURLsOnly: true
-        ]
+        autoreleasepool {
+            // Prefer NSURL objects (most reliable for Finder drops)
+            let options: [NSPasteboard.ReadingOptionKey: Any] = [
+                .urlReadingFileURLsOnly: true
+            ]
 
-        if let objects = dragPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [NSURL] {
-            let urls = objects.compactMap { $0 as URL }
-            return urls
+            if let objects = dragPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [NSURL] {
+                return objects.compactMap { $0 as URL }
+            }
+
+            // Fallback: sometimes file URLs come as plain strings
+            if let strings = dragPasteboard.readObjects(forClasses: [NSString.self], options: nil) as? [NSString] {
+                return strings
+                    .map { $0 as String }
+                    .compactMap { URL(string: $0) ?? URL(fileURLWithPath: $0) }
+                    .filter { $0.isFileURL }
+            }
+
+            return []
         }
-
-        // Fallback: sometimes file URLs come as plain strings
-        if let strings = dragPasteboard.readObjects(forClasses: [NSString.self], options: nil) as? [NSString] {
-            let urls = strings
-                .map { $0 as String }
-                .compactMap { URL(string: $0) ?? URL(fileURLWithPath: $0) }
-                .filter { $0.isFileURL }
-            return urls
-        }
-
-        return []
     }
     
     deinit {
-        stopMonitoring()
+        resetRegionWorkItem?.cancel()
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+        }
     }
 }

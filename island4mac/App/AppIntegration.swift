@@ -7,6 +7,7 @@ final class AppIntegration {
     static let shared = AppIntegration()
 
     private var hotKeyMonitor: HotKeyMonitor?
+    private var catalogRefreshTask: Task<Void, Never>?
     private let logger = Logger(subsystem: Log.subsystem, category: "AppIntegration")
 
     private init() {}
@@ -17,6 +18,7 @@ final class AppIntegration {
         #endif
         MainActor.assumeIsolated {
             let controller = IslandController.shared
+            hotKeyMonitor?.stop()
             hotKeyMonitor = HotKeyMonitor(appState: controller.getAppState(), islandController: controller)
             hotKeyMonitor?.start()
             // Built-in plugins run in-process natively; external plugins run as isolated child processes
@@ -25,18 +27,28 @@ final class AppIntegration {
             PluginStore.shared.start()
             UpdateStore.shared.start()
         }
-        Task { @MainActor in
+        catalogRefreshTask?.cancel()
+        catalogRefreshTask = Task { @MainActor [weak self] in
             // The catalog, so Settings > Plugins can show at once which plugins have updates
             await PluginCatalogStore.shared.refreshIfStale()
+            self?.catalogRefreshTask = nil
         }
         logger.info("Started")
     }
 
     func stop() {
+        catalogRefreshTask?.cancel()
+        catalogRefreshTask = nil
         hotKeyMonitor?.stop()
+        hotKeyMonitor = nil
         // Waits briefly for them to quit, then ends whatever is left, so no plugin outlives the app
         MainActor.assumeIsolated {
+            DragMonitor.shared.stopMonitoring()
+            FullScreenVideo.shared.stop()
+            MenuBarSpace.shared.stop()
             UpdateStore.shared.stop()
+            PluginStore.shared.onOpen = nil
+            PluginStore.shared.onClose = nil
             PluginStore.shared.stopForQuit()
         }
         logger.info("Stopped")

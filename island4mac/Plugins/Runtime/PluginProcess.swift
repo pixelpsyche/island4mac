@@ -20,6 +20,7 @@ nonisolated final class PluginProcess: @unchecked Sendable {
     private var inputClosed = false
     private var hasExited = false
     private var exitSource: DispatchSourceProcess?
+    private var killWorkItem: DispatchWorkItem?
 
     enum SpawnError: Error, CustomStringConvertible {
         case pipe(Int32)
@@ -45,8 +46,24 @@ nonisolated final class PluginProcess: @unchecked Sendable {
         onExit: @escaping @Sendable (Int32) -> Void
     ) throws -> PluginProcess {
         let stdin = try makePipe()
-        let stdout = try makePipe()
-        let stderr = try makePipe()
+        let stdout: (read: Int32, write: Int32)
+        do {
+            stdout = try makePipe()
+        } catch {
+            close(stdin.read)
+            close(stdin.write)
+            throw error
+        }
+        let stderr: (read: Int32, write: Int32)
+        do {
+            stderr = try makePipe()
+        } catch {
+            close(stdin.read)
+            close(stdin.write)
+            close(stdout.read)
+            close(stdout.write)
+            throw error
+        }
         // The app's own ends stay out of every other child it starts (the now-playing helper, ditto): an inherited
         // copy of the input's write end would keep the plugin from ever seeing end of file
         for fd in [stdin.write, stdout.read, stderr.read] { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
@@ -116,6 +133,19 @@ nonisolated final class PluginProcess: @unchecked Sendable {
         writeQueue = DispatchQueue(label: "plugin-input-\(pid)")
     }
 
+    deinit {
+        killWorkItem?.cancel()
+        killWorkItem = nil
+        if let source = exitSource {
+            source.setEventHandler(handler: nil)
+            source.cancel()
+            exitSource = nil
+        }
+        if !inputClosed {
+            Darwin.close(inputFD)
+        }
+    }
+
     var exited: Bool {
         lock.lock(); defer { lock.unlock() }
         return hasExited
@@ -130,8 +160,7 @@ nonisolated final class PluginProcess: @unchecked Sendable {
             return false
         }
         pendingInput += data.count
-        lock.unlock()
-
+        // Enqueue while holding `lock` so `closeInput()` can never enqueue `close(inputFD)` ahead of this write.
         writeQueue.async { [self] in
             data.withUnsafeBytes { buffer in
                 var offset = 0
@@ -148,6 +177,7 @@ nonisolated final class PluginProcess: @unchecked Sendable {
             pendingInput -= data.count
             lock.unlock()
         }
+        lock.unlock()
         return true
     }
 
@@ -155,11 +185,14 @@ nonisolated final class PluginProcess: @unchecked Sendable {
     /// under a write in progress; a write stuck on a plugin that doesn't read ends once the plugin is killed
     func closeInput() {
         lock.lock()
-        let alreadyClosed = inputClosed
+        guard !inputClosed else {
+            lock.unlock()
+            return
+        }
         inputClosed = true
+        // Enqueue while holding `lock` so all prior writes precede `close(inputFD)` and no later write can follow it.
+        writeQueue.async { [inputFD] in Darwin.close(inputFD) }
         lock.unlock()
-        guard !alreadyClosed else { return }
-        writeQueue.async { [inputFD] in close(inputFD) }
     }
 
     /// Signals the plugin and everything it started
@@ -170,18 +203,33 @@ nonisolated final class PluginProcess: @unchecked Sendable {
     /// Asks the plugin to quit, then kills its whole group if it's still there after `grace` seconds
     func terminate(grace: TimeInterval) {
         closeInput()
-        signalGroup(SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + grace) { [self] in
-            // Its children too, even if the plugin itself already quit
-            signalGroup(SIGKILL)
+        lock.lock()
+        guard !hasExited else {
+            lock.unlock()
+            return
         }
+        killWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let alreadyExited = self.hasExited
+            self.killWorkItem = nil
+            self.lock.unlock()
+            guard !alreadyExited else { return }
+            // Its children too, even if the plugin itself already quit
+            self.signalGroup(SIGKILL)
+        }
+        killWorkItem = work
+        lock.unlock()
+        signalGroup(SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + grace, execute: work)
     }
 
     // MARK: - Helpers
 
     private func listen(_ handle: FileHandle, onData: @escaping @Sendable (Data) -> Void) {
         handle.readabilityHandler = { handle in
-            let chunk = handle.availableData
+            let chunk = autoreleasepool { handle.availableData }
             // End of file: stop listening, or this is called again at once, forever
             guard !chunk.isEmpty else {
                 handle.readabilityHandler = nil
@@ -197,27 +245,58 @@ nonisolated final class PluginProcess: @unchecked Sendable {
             // Whatever it started goes with it. Still a zombie here, so its group id can't have been reused
             signalGroup(SIGKILL)
             var status: Int32 = 0
-            waitpid(pid, &status, 0)
-            lock.lock()
-            hasExited = true
-            lock.unlock()
-            exitSource?.cancel()
+            var reaped: pid_t
+            repeat {
+                reaped = waitpid(pid, &status, 0)
+            } while reaped == -1 && errno == EINTR
+            let firstExit = markExitedAndCleanup(clearReadHandlers: false)
+            guard firstExit else { return }
             // A normal exit keeps its code; a signal reads as 128 plus the signal, like a shell reports it
             let signal = status & 0x7f
             onExit(signal == 0 ? (status >> 8) & 0xff : 128 + signal)
         }
+        lock.lock()
         exitSource = source
+        lock.unlock()
         source.resume()
+    }
+
+    @discardableResult
+    private func markExitedAndCleanup(clearReadHandlers: Bool) -> Bool {
+        lock.lock()
+        let firstExit = !hasExited
+        hasExited = true
+        let source = exitSource
+        exitSource = nil
+        let killWork = killWorkItem
+        killWorkItem = nil
+        lock.unlock()
+
+        killWork?.cancel()
+        source?.setEventHandler(handler: nil)
+        source?.cancel()
+        closeInput()
+        if clearReadHandlers {
+            output.readabilityHandler = nil
+            errors.readabilityHandler = nil
+        }
+        return firstExit
     }
 
     /// Waits up to `timeout` seconds for the process to end, reaping it. For quitting the app, when the main queue
     /// that would hear about the exit doesn't run again
     func waitForExit(timeout: TimeInterval) -> Bool {
+        if exited { return true }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
+            if exited { return true }
             var status: Int32 = 0
             let result = waitpid(pid, &status, WNOHANG)
-            if result == pid || (result == -1 && errno == ECHILD) { return true }
+            if result == pid || (result == -1 && errno == ECHILD) {
+                if result == pid { signalGroup(SIGKILL) }
+                markExitedAndCleanup(clearReadHandlers: true)
+                return true
+            }
             usleep(10_000)
         }
         return false

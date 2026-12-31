@@ -4,7 +4,7 @@ import Combine
 /// The menu bar item: show or hide the island, open Settings, check for updates, quit
 @MainActor
 final class StatusBarController: NSObject {
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private let appState: AppState
     private let islandController: IslandController
     private var updateMenuItem: NSMenuItem?
@@ -14,17 +14,20 @@ final class StatusBarController: NSObject {
         self.appState = appState
         self.islandController = islandController
         super.init()
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
             button.image = Self.pillIcon()
             button.imagePosition = .imageOnly
             button.toolTip = "island4mac"
         }
-        statusItem.menu = makeMenu()
+        item.menu = makeMenu()
+        self.statusItem = item
         updateCancellable = UpdateStore.shared.$state
             .receive(on: RunLoop.main)
             .sink { [weak self] state in
-                self?.refreshUpdateMenuItem(for: state)
+                MainActor.assumeIsolated {
+                    self?.refreshUpdateMenuItem(for: state)
+                }
             }
     }
 
@@ -116,6 +119,22 @@ final class StatusBarController: NSObject {
     }
 
     deinit {
-        NSStatusBar.system.removeStatusItem(statusItem)
+        updateCancellable?.cancel()
+        guard let item = statusItem else { return }
+        // `deinit` is nonisolated under default MainActor isolation: touch AppKit strictly on the main thread
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                item.menu = nil
+                NSStatusBar.system.removeStatusItem(item)
+            }
+        } else {
+            nonisolated(unsafe) let detachedItem = item
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    detachedItem.menu = nil
+                    NSStatusBar.system.removeStatusItem(detachedItem)
+                }
+            }
+        }
     }
 }

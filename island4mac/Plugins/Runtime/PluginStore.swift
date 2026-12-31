@@ -157,6 +157,21 @@ final class PluginStore: ObservableObject {
         preferencesCancellable = preferences.changes.sink { [weak self] pluginID in self?.preferencesChanged(pluginID) }
     }
 
+    isolated deinit {
+        folderMonitor?.stop()
+        folderMonitor = nil
+        scheduleTimer?.invalidate()
+        scheduleTimer = nil
+        popupDismissal?.cancel()
+        popupDismissal = nil
+        idleTimeouts.values.forEach { $0.cancel() }
+        idleTimeouts.removeAll()
+        pendingPreferences.values.forEach { $0.cancel() }
+        pendingPreferences.removeAll()
+        for (center, observer) in systemObservers { center.removeObserver(observer) }
+        systemObservers.removeAll()
+    }
+
     /// Registers or replaces an in-process driver for a bundled plugin id (e.g. `agents`).
     /// If that bundled plugin is currently installed and running, it switches immediately.
     func registerNativeDriver(for pluginID: String, factory: @escaping NativePluginDriverFactory) {
@@ -167,11 +182,18 @@ final class PluginStore: ObservableObject {
         statuses[pluginID] = nil
         schedules[pluginID] = nil
         recentFailures[pluginID] = nil
+        lastTimelineWake[pluginID] = nil
+        lastOpened[pluginID] = nil
         syncClients()
     }
 
     func start() {
         try? FileManager.default.createDirectory(at: pluginsFolder, withIntermediateDirectories: true)
+        folderMonitor?.stop()
+        folderMonitor = nil
+        for (center, observer) in systemObservers { center.removeObserver(observer) }
+        systemObservers.removeAll()
+        tabsCancellable = nil
         killLeftovers()
         reload()
         // An install, an update or `island-plugin dev` restarts only the plugin it touched
@@ -219,10 +241,15 @@ final class PluginStore: ObservableObject {
         folderMonitor?.stop()
         folderMonitor = nil
         stopScheduling()
+        cancelPendingWork()
+        schedules.removeAll(keepingCapacity: false)
+        lastTimelineWake.removeAll(keepingCapacity: false)
+        recentFailures.removeAll(keepingCapacity: false)
+        lastOpened.removeAll(keepingCapacity: false)
         nativeClients.values.forEach { $0.stop() }
-        nativeClients.removeAll()
+        nativeClients.removeAll(keepingCapacity: false)
         clients.values.forEach { $0.stop() }
-        clients.removeAll()
+        clients.removeAll(keepingCapacity: false)
         saveRunning()
     }
 
@@ -231,14 +258,24 @@ final class PluginStore: ObservableObject {
     /// after the app quits
     func stopForQuit(timeout: TimeInterval = 0.5) {
         tabsCancellable = nil
+        preferencesCancellable = nil
         folderMonitor?.stop()
         folderMonitor = nil
         stopScheduling()
+        cancelPendingWork()
+        schedules.removeAll(keepingCapacity: false)
+        lastTimelineWake.removeAll(keepingCapacity: false)
+        recentFailures.removeAll(keepingCapacity: false)
+        lastOpened.removeAll(keepingCapacity: false)
+        visibleCounts.removeAll(keepingCapacity: false)
+        fingerprints.removeAll(keepingCapacity: false)
         nativeClients.values.forEach { $0.stop() }
-        nativeClients.removeAll()
+        nativeClients.removeAll(keepingCapacity: false)
         let processes = clients.values.compactMap(\.process)
         clients.values.forEach { $0.stopWithoutKilling() }
-        clients.removeAll()
+        clients.removeAll(keepingCapacity: false)
+        contents.removeAll(keepingCapacity: false)
+        statuses.removeAll(keepingCapacity: false)
         for process in processes {
             process.closeInput()
             process.signalGroup(SIGTERM)
@@ -249,6 +286,14 @@ final class PluginStore: ObservableObject {
             process.signalGroup(SIGKILL)
         }
         saveRunning()
+    }
+
+    private func cancelPendingWork() {
+        popupDismissal?.cancel()
+        popupDismissal = nil
+        if popup != nil { popup = nil }
+        pendingPreferences.values.forEach { $0.cancel() }
+        pendingPreferences.removeAll(keepingCapacity: false)
     }
 
     /// Starts a plugin that stopped for good
@@ -326,14 +371,35 @@ final class PluginStore: ObservableObject {
             .map { (IslandTab.plugin($0.id), TabStore.TabInfo(name: $0.manifest.name, symbol: $0.manifest.symbol)) })
         // Restart the ones whose files changed; what they showed goes with them
         let newFingerprints = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Fingerprint(of: $0)) })
+        let installedIDs = Set(found.map(\.id))
+        // Prune per-plugin bookkeeping for plugins that were uninstalled.
+        let removedIDs = Set(visibleCounts.keys)
+            .union(lastOpened.keys)
+            .union(lastTimelineWake.keys)
+            .union(recentFailures.keys)
+            .union(pendingPreferences.keys)
+            .union(idleTimeouts.keys)
+            .subtracting(installedIDs)
+        for id in removedIDs {
+            visibleCounts[id] = nil
+            lastOpened[id] = nil
+            lastTimelineWake[id] = nil
+            recentFailures[id] = nil
+            pendingPreferences.removeValue(forKey: id)?.cancel()
+            idleTimeouts.removeValue(forKey: id)?.cancel()
+            if popup?.pluginID == id { dismissPopup() }
+        }
         // Asleep ones too (no client), so a new build of an on-demand plugin is started to show itself
-        let knownIDs = Set(clients.keys).union(nativeClients.keys).union(statuses.keys)
+        let knownIDs = Set(clients.keys).union(nativeClients.keys).union(statuses.keys).union(schedules.keys)
         for id in knownIDs where restartAll || newFingerprints[id] != fingerprints[id] {
             stopClient(for: id)
             contents[id] = nil
             statuses[id] = nil
             schedules[id] = nil
             recentFailures[id] = nil
+            lastTimelineWake[id] = nil
+            lastOpened[id] = nil
+            if popup?.pluginID == id { dismissPopup() }
             // A new build or an update shows itself again rather than what the old one left
             try? FileManager.default.removeItem(at: shownFile(for: id))
         }
@@ -363,14 +429,28 @@ final class PluginStore: ObservableObject {
             nativeClients[id]?.stop()
             nativeClients[id] = nil
         }
-        for (id, client) in clients where !wanted.contains(id) {
-            client.stop()
+        for id in Array(clients.keys) where !wanted.contains(id) {
+            clients[id]?.stop()
             clients[id] = nil
         }
-        for id in Set(statuses.keys).union(contents.keys).union(schedules.keys) where !wanted.contains(id) {
+        let staleIDs = Set(statuses.keys)
+            .union(contents.keys)
+            .union(schedules.keys)
+            .union(idleTimeouts.keys)
+            .union(pendingPreferences.keys)
+            .union(recentFailures.keys)
+            .union(lastTimelineWake.keys)
+            .union(lastOpened.keys)
+        for id in staleIDs where !wanted.contains(id) {
             contents[id] = nil
             statuses[id] = nil
             schedules[id] = nil
+            recentFailures[id] = nil
+            lastTimelineWake[id] = nil
+            lastOpened[id] = nil
+            idleTimeouts.removeValue(forKey: id)?.cancel()
+            pendingPreferences.removeValue(forKey: id)?.cancel()
+            if popup?.pluginID == id { dismissPopup() }
         }
         for plugin in installed where wanted.contains(plugin.id) && clients[plugin.id] == nil && nativeClients[plugin.id] == nil {
             guard !preferences.needsSetup(plugin.manifest) else {
@@ -422,6 +502,8 @@ final class PluginStore: ObservableObject {
     }
 
     private func stopClient(for pluginID: String) {
+        idleTimeouts.removeValue(forKey: pluginID)?.cancel()
+        pendingPreferences.removeValue(forKey: pluginID)?.cancel()
         nativeClients[pluginID]?.stop()
         nativeClients[pluginID] = nil
         clients[pluginID]?.stop()
@@ -547,6 +629,7 @@ final class PluginStore: ObservableObject {
         idleTimeouts[pluginID]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.idleTimeouts[pluginID] = nil
             if (self.visibleCounts[pluginID] ?? 0) > 0 {
                 self.armIdleTimeout(pluginID)
             } else {
@@ -722,8 +805,12 @@ final class PluginStore: ObservableObject {
     /// A plugin's tab left view on one island. The plugin hears of it once no island shows it
     func tabDisappeared(_ pluginID: String) {
         let count = max(0, visibleCounts[pluginID, default: 0] - 1)
-        visibleCounts[pluginID] = count
-        if count == 0 { send(.visible(false), to: pluginID) }
+        if count == 0 {
+            visibleCounts[pluginID] = nil
+            send(.visible(false), to: pluginID)
+        } else {
+            visibleCounts[pluginID] = count
+        }
     }
 
     /// A tap or a submitted text; one that runs on demand is woken for it
@@ -797,9 +884,10 @@ final class PluginStore: ObservableObject {
         }
         // An answer is activity too: an on-demand plugin waits for it
         if idleTimeouts[pluginID] != nil { armIdleTimeout(pluginID) }
-        Task { @MainActor in
-            let result = await admin.run(request.command, input: request.input, timeout: request.duration, for: pluginID)
-            deliver(.sudo(id: request.id, status: result.status, output: result.output, error: result.error), to: pluginID)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.admin.run(request.command, input: request.input, timeout: request.duration, for: pluginID)
+            self.deliver(.sudo(id: request.id, status: result.status, output: result.output, error: result.error), to: pluginID)
         }
     }
 
@@ -820,6 +908,7 @@ final class PluginStore: ObservableObject {
     /// Takes the popup away now (tests)
     func dismissPopup() {
         popupDismissal?.cancel()
+        popupDismissal = nil
         popup = nil
     }
 
@@ -829,8 +918,9 @@ final class PluginStore: ObservableObject {
         popupDismissal?.cancel()
         let serial = popupSerial
         let dismissal = DispatchWorkItem { [weak self] in
-            guard self?.popup?.serial == serial else { return }
-            self?.popup = nil
+            guard let self, self.popup?.serial == serial else { return }
+            self.popupDismissal = nil
+            self.popup = nil
         }
         popupDismissal = dismissal
         DispatchQueue.main.asyncAfter(deadline: .now() + popup.duration, execute: dismissal)

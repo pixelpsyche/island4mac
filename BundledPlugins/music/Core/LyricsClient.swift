@@ -8,6 +8,19 @@ final class LyricsClient {
 
     private static let maxCachedEntries = 10
 
+    /// Dedicated ephemeral session so lyrics API responses never accumulate in `URLCache.shared`.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        return URLSession(configuration: config)
+    }()
+
+    /// Compiled once instead of on every LRC parse.
+    private static let timestampRegex = try? NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
+
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "island4mac", category: "LyricsClient")
     private var cache: [String: LyricsResult] = [:]
     private var cacheOrder: [String] = []
@@ -22,10 +35,15 @@ final class LyricsClient {
     
     /// Fetch lyrics from `source`: "lrclib", "netease", or "auto" (all of them in turn)
     func fetchLyrics(title: String, artist: String, album: String? = nil, source: String = "auto") async -> LyricsResult? {
-        let cacheKey = "\(title)_\(artist)".lowercased()
+        guard !Task.isCancelled else { return nil }
+        let cacheKey = "\(source)_\(title)_\(artist)".lowercased()
         
-        // Check the cache
+        // Check the cache (refresh LRU order on hit)
         if let cached = cache[cacheKey] {
+            if let index = cacheOrder.firstIndex(of: cacheKey) {
+                cacheOrder.remove(at: index)
+                cacheOrder.append(cacheKey)
+            }
             return cached
         }
 
@@ -52,12 +70,14 @@ final class LyricsClient {
                 storeCached(result, for: cacheKey)
                 return result
             }
+            guard !Task.isCancelled else { return nil }
 
             // Try the NetEase Cloud Music API
             if let result = await fetchFromNetease(title: title, artist: artist) {
                 storeCached(result, for: cacheKey)
                 return result
             }
+            guard !Task.isCancelled else { return nil }
 
             // Try the QQ Music API
             if let result = await fetchFromQQMusic(title: title, artist: artist) {
@@ -85,13 +105,15 @@ final class LyricsClient {
 
         let bases = neteaseAPIBases()
         for apiBase in bases {
+            guard !Task.isCancelled else { return nil }
             guard let searchURL = buildNeteaseSearchURL(apiBase: apiBase, title: title, artist: artist) else {
                 continue
             }
 
             do {
                 // Search for the song
-                let (searchData, _) = try await URLSession.shared.data(from: searchURL)
+                let (searchData, _) = try await Self.session.data(from: searchURL)
+                guard !Task.isCancelled else { return nil }
                 guard let songId = parseNeteaseSongId(from: searchData) else {
                     continue
                 }
@@ -101,11 +123,13 @@ final class LyricsClient {
                     continue
                 }
 
-                let (lyricsData, _) = try await URLSession.shared.data(from: lyricsURL)
+                let (lyricsData, _) = try await Self.session.data(from: lyricsURL)
+                guard !Task.isCancelled else { return nil }
                 if let parsed = parseNeteaseLyrics(from: lyricsData) {
                     return parsed
                 }
             } catch {
+                if Task.isCancelled { return nil }
                 // Try next base
                 continue
             }
@@ -132,41 +156,45 @@ final class LyricsClient {
     }
     
     private func parseNeteaseSongId(from data: Data) -> String? {
-        do {
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let result = json["result"] as? [String: Any],
-               let songs = result["songs"] as? [[String: Any]],
-               let firstSong = songs.first,
-               let id = firstSong["id"] as? Int {
-                return String(id)
+        autoreleasepool {
+            do {
+                if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let result = json["result"] as? [String: Any],
+                   let songs = result["songs"] as? [[String: Any]],
+                   let firstSong = songs.first,
+                   let id = firstSong["id"] as? Int {
+                    return String(id)
+                }
+            } catch {
+                logger.error("Failed to parse NetEase search results: \(error.localizedDescription)")
             }
-        } catch {
-            logger.error("Failed to parse NetEase search results: \(error.localizedDescription)")
+            return nil
         }
-        return nil
     }
     
     private func parseNeteaseLyrics(from data: Data) -> LyricsResult? {
-        do {
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let lrc = json["lrc"] as? [String: Any],
-               let lyricText = lrc["lyric"] as? String {
-                
-                // Parse the LRC lyrics; if not a single line parses it doesn't count as found, so hand over to the next source
-                let synced = Self.parseLRC(lyricText)
-                guard !synced.isEmpty else { return nil }
-                let plain = synced.map { $0.line }.joined(separator: "\n")
-                
-                return LyricsResult(
-                    plainText: plain,
-                    syncedLyrics: synced,
-                    source: "Netease Cloud Music"
-                )
+        autoreleasepool {
+            do {
+                if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let lrc = json["lrc"] as? [String: Any],
+                   let lyricText = lrc["lyric"] as? String {
+                    
+                    // Parse the LRC lyrics; if not a single line parses it doesn't count as found, so hand over to the next source
+                    let synced = Self.parseLRC(lyricText)
+                    guard !synced.isEmpty else { return nil }
+                    let plain = synced.map { $0.line }.joined(separator: "\n")
+                    
+                    return LyricsResult(
+                        plainText: plain,
+                        syncedLyrics: synced,
+                        source: "Netease Cloud Music"
+                    )
+                }
+            } catch {
+                logger.error("Failed to parse NetEase lyrics: \(error.localizedDescription)")
             }
-        } catch {
-            logger.error("Failed to parse NetEase lyrics: \(error.localizedDescription)")
+            return nil
         }
-        return nil
     }
     
     // MARK: - QQ Music API
@@ -199,8 +227,10 @@ final class LyricsClient {
             return nil
         }
         
+        guard !Task.isCancelled else { return nil }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await Self.session.data(from: url)
+            guard !Task.isCancelled else { return nil }
             
             // Check the HTTP status code
             if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
@@ -210,7 +240,9 @@ final class LyricsClient {
             
             return parseLrcLibSearchResponse(from: data)
         } catch {
-            logger.error("LrcLib API error: \(error.localizedDescription)")
+            if !Task.isCancelled {
+                logger.error("LrcLib API error: \(error.localizedDescription)")
+            }
             return nil
         }
     }
@@ -224,32 +256,34 @@ final class LyricsClient {
     
     /// Parse the LrcLib search API response (returns an array)
     private func parseLrcLibSearchResponse(from data: Data) -> LyricsResult? {
-        do {
-            // The search API returns an array; a song often has several versions, so prefer one with synced lyrics
-            if let jsonArray = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-               let first = jsonArray.first(where: { !($0["syncedLyrics"] as? String ?? "").isEmpty }) ?? jsonArray.first {
-                
-                let syncedLRC = first["syncedLyrics"] as? String ?? ""
-                let plainLyrics = first["plainLyrics"] as? String ?? ""
-                
-                // Prefer synced lyrics
-                let synced = Self.parseLRC(syncedLRC)
-                let resolvedPlain = plainLyrics.isEmpty ? syncedLRC : plainLyrics
-                
-                if synced.isEmpty && resolvedPlain.isEmpty {
-                    return nil
+        autoreleasepool {
+            do {
+                // The search API returns an array; a song often has several versions, so prefer one with synced lyrics
+                if let jsonArray = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                   let first = jsonArray.first(where: { !($0["syncedLyrics"] as? String ?? "").isEmpty }) ?? jsonArray.first {
+                    
+                    let syncedLRC = first["syncedLyrics"] as? String ?? ""
+                    let plainLyrics = first["plainLyrics"] as? String ?? ""
+                    
+                    // Prefer synced lyrics
+                    let synced = Self.parseLRC(syncedLRC)
+                    let resolvedPlain = plainLyrics.isEmpty ? syncedLRC : plainLyrics
+                    
+                    if synced.isEmpty && resolvedPlain.isEmpty {
+                        return nil
+                    }
+                    
+                    return LyricsResult(
+                        plainText: resolvedPlain.trimmingCharacters(in: .whitespacesAndNewlines),
+                        syncedLyrics: synced,
+                        source: "LrcLib"
+                    )
                 }
-                
-                return LyricsResult(
-                    plainText: resolvedPlain.trimmingCharacters(in: .whitespacesAndNewlines),
-                    syncedLyrics: synced,
-                    source: "LrcLib"
-                )
+            } catch {
+                logger.error("Failed to parse the LrcLib response: \(error.localizedDescription)")
             }
-        } catch {
-            logger.error("Failed to parse the LrcLib response: \(error.localizedDescription)")
+            return nil
         }
-        return nil
     }
     
     // MARK: - LRC Parsing
@@ -258,7 +292,7 @@ final class LyricsClient {
     /// Timestamps may be [mm:ss], [mm:ss.x], [mm:ss.xx] or [mm:ss.xxx] (NetEase often uses three-digit milliseconds);
     /// a line can carry several timestamps, which is common when a chorus repeats
     static func parseLRC(_ lrcText: String) -> [(timeInSeconds: Double, line: String)] {
-        guard let timestamp = try? NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]"#) else {
+        guard let timestamp = timestampRegex else {
             return []
         }
         var result: [(timeInSeconds: Double, line: String)] = []
@@ -292,9 +326,10 @@ final class LyricsClient {
     }
     
     private func storeCached(_ result: LyricsResult, for key: String) {
-        if cache[key] == nil {
-            cacheOrder.append(key)
+        if let index = cacheOrder.firstIndex(of: key) {
+            cacheOrder.remove(at: index)
         }
+        cacheOrder.append(key)
         cache[key] = result
         while cacheOrder.count > Self.maxCachedEntries {
             let evicted = cacheOrder.removeFirst()
@@ -304,7 +339,7 @@ final class LyricsClient {
 
     /// Clear the cache
     func clearCache() {
-        cache.removeAll()
-        cacheOrder.removeAll()
+        cache.removeAll(keepingCapacity: false)
+        cacheOrder.removeAll(keepingCapacity: false)
     }
 }
