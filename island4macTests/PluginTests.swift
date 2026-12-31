@@ -1076,9 +1076,10 @@ final class PluginTests: XCTestCase {
         let client = client(["/bin/sleep", "30"])
         client.start()
         let process = try XCTUnwrap(client.process)
+        let line = PluginEvent.visible(true).line
         let started = Date()
         var dropped = 0
-        for _ in 0..<100_000 where !process.write(PluginEvent.visible(true).line) { dropped += 1 }
+        for _ in 0..<100_000 where !process.write(line) { dropped += 1 }
         XCTAssertLessThan(Date().timeIntervalSince(started), 1, "writing never waits for the plugin")
         XCTAssertGreaterThan(dropped, 0, "past the limit, events are dropped")
         client.stop()
