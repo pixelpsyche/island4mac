@@ -15,7 +15,7 @@
 
 [English](./README.md) · **简体中文**
 
-[下载 macOS DMG (3.3 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [产品主页](https://software.pixelpsyche.com/island4mac/) · [插件与 IslandKit](./plugins/README.md) · [插件协议规范](./spec/docs/04-plugin-protocol.md)
+[下载 macOS DMG (3.5 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [产品主页](https://software.pixelpsyche.com/island4mac/) · [插件与 IslandKit](./plugins/README.md) · [插件协议规范](./spec/docs/04-plugin-protocol.md)
 
 </div>
 
@@ -28,7 +28,7 @@
 | **实测闲置物理内存（`footprint`）** | 总计约 **23 MB** · GPU/图片缓存 `< 0.35 MB` · **0 个常驻内置子进程** |
 | **闲置刷新与唤醒** | 折叠/暂停时 **0 Hz** 动画 · 折叠闲置 5 秒自动触发 `malloc_zone_pressure_relief` 回收 |
 | **AI Native 多代理支持** | **Claude Code**、**Codex**、**Gemini CLI**、**Cursor**、**ZCode** + 通用自定义 CLI Hook |
-| **技术栈与体积** | **100% 纯 Swift 原生**（零 Electron、零第三方依赖）· 仅 3.3 MB 公证 DMG |
+| **技术栈与体积** | **100% 纯 Swift 原生**（零 Electron、零第三方依赖）· 仅 3.5 MB 公证 DMG · 内置 GitHub Releases 自动更新 |
 | **签名与安全** | **Pixel Psyche LLC (`3K364SBQT3`) Developer ID 签名 + Apple 官方公证装订** |
 
 ---
@@ -56,7 +56,7 @@ brew install --cask pixelpsyche/tap/island4mac
 
 ### 直接下载 DMG
 
-1. 下载 [**island4mac-2.0.0.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg)（`3.3 MB`，Apple 已公证），打开后将 **island4mac.app** 拖入 **应用程序（Applications）**。
+1. 下载 [**island4mac-2.0.1.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg)（`3.5 MB`，Apple 已公证），打开后将 **island4mac.app** 拖入 **应用程序（Applications）**。
 2. 首次启动按系统提示授予 **辅助功能（Accessibility）**（全局快捷键与全屏视频避让）与 **自动化（Automation）**（歌词、粘贴与终端聚焦）权限即可。
 
 正式版每次启动会自动检查 GitHub 新版本，并在校验与 Pixel Psyche LLC 签名身份一致后原地更新。

@@ -15,7 +15,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-[Download macOS DMG (3.3 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [Website](https://software.pixelpsyche.com/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md)
+[Download macOS DMG (3.5 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [Website](https://software.pixelpsyche.com/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md)
 
 </div>
 
@@ -28,7 +28,7 @@
 | **Idle Physical Memory (`footprint`)** | **~23 MB** total · `< 0.35 MB` GPU/image memory · **0 built-in child processes** |
 | **Idle Refresh / Wakeups** | **0 Hz** when paused or collapsed · automatic `malloc_zone_pressure_relief` after 5 s idle |
 | **AI-Native Coding Agents** | **Claude Code**, **Codex**, **Gemini CLI**, **Cursor**, **ZCode** + custom CLI hooks |
-| **Architecture** | **100% pure Swift** (zero Electron, zero third-party deps) · 3.3 MB notarized DMG |
+| **Architecture** | **100% pure Swift** (zero Electron, zero third-party deps) · 3.5 MB notarized DMG · GitHub Releases auto-updater |
 | **Signing & Trust** | **Developer ID signed & Apple notarized** by **Pixel Psyche LLC (`3K364SBQT3`)** |
 
 ---
@@ -56,7 +56,7 @@ brew install --cask pixelpsyche/tap/island4mac
 
 ### Direct Download
 
-1. Download [**island4mac-2.0.0.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) (`3.3 MB`, Apple notarized), open it, and drag **island4mac.app** into **Applications**.
+1. Download [**island4mac-2.0.1.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) (`3.5 MB`, Apple notarized), open it, and drag **island4mac.app** into **Applications**.
 2. On first launch, grant **Accessibility** (global hotkeys & full-screen video detection) and **Automation** (lyrics, paste, terminal focus).
 
 Release builds check GitHub on launch and verify update signatures against Pixel Psyche LLC's signing requirement before updating in place.
