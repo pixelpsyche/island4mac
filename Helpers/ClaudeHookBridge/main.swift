@@ -2,19 +2,24 @@
 //  main.swift
 //  island-claude-hook
 //
-//  Claude Code, Codex and ZCode run this for every hook event (AgentHookInstaller registers it
-//  in each agent's config file). It forwards the event JSON from stdin to island4mac over the
-//  Unix socket given as the first argument, prefixed with one JSON line saying which agent ran
-//  it (the second argument) and where the session runs, so the island can bring its terminal
-//  to the front.
+//  AI coding agents (Claude Code, Codex, ZCode, Gemini CLI, Cursor, and custom scripts)
+//  run this for every hook event (AgentHookInstaller registers it in each agent's config
+//  file). It forwards the event JSON from stdin to island4mac over the Unix socket given
+//  as the first argument, prefixed with one JSON line saying which agent ran it (the
+//  second argument) and where the session runs, so the island can bring its terminal to
+//  the front.
 //
-//  Given "wait" as the third argument (Claude Code's PermissionRequest hook, which Claude Code
-//  runs in the foreground), it then waits for the island to reply and prints the reply as the
-//  hook's output: that is how you answer Claude's questions from the island. The island closes
-//  the connection without a reply for everything else.
+//  When invoked as `island-agent <socket> [agent] [wait]`, the agent defaults to "custom".
 //
-//  Otherwise it prints nothing, and it always exits 0: stdout is read by the agent as hook
-//  output, a non-zero exit shows a "hook error" notice, and the island may not be running.
+//  Given "wait" as the third argument (Claude Code's PermissionRequest hook, which Claude
+//  Code runs in the foreground), it then waits for the island to reply and prints the
+//  reply as the hook's output: that is how you answer agent prompts from the island. The
+//  island closes the connection without a reply for everything else.
+//
+//  Gemini CLI and Cursor require valid JSON on stdout even for passive hooks, so this
+//  helper prints `{}` when exiting without a reply for those agents. Otherwise it prints
+//  nothing, and it always exits 0: a non-zero exit shows a "hook error" notice, and the
+//  island may not be running.
 //
 //  Only Darwin is imported on purpose: this runs on every hook event, so it has to start fast.
 //
@@ -25,16 +30,27 @@ private let maxPayload = 16 * 1024 * 1024
 private let maxReply = 1024 * 1024
 /// How long a waiting hook waits for an answer; as long as its hook timeout
 private let waitSeconds: UInt32 = 24 * 60 * 60
+/// Async-signal-safe flag set when the agent requires `{}` on stdout if exiting without a reply
+nonisolated(unsafe) private var needsEmptyJSONOnExit: sig_atomic_t = 0
+nonisolated(unsafe) private var wroteOutput: sig_atomic_t = 0
+
+private func writeEmptyJSONIfNeeded() {
+    guard needsEmptyJSONOnExit != 0, wroteOutput == 0 else { return }
+    wroteOutput = 1
+    let empty: [UInt8] = [0x7b, 0x7d, 0x0a] // "{}\n"
+    _ = empty.withUnsafeBytes { write(STDOUT_FILENO, $0.baseAddress!, empty.count) }
+}
 
 private func readStdin() -> [UInt8]? {
-    var capacity = 64 * 1024
+    var capacity = 4 * 1024
     var buffer = [UInt8](repeating: 0, count: capacity)
     var length = 0
     while true {
         if length == capacity {
             if capacity >= maxPayload { return nil }
-            capacity *= 2
-            buffer.append(contentsOf: [UInt8](repeating: 0, count: capacity - buffer.count))
+            let next = min(capacity * 2, maxPayload)
+            buffer.append(contentsOf: repeatElement(0, count: next - capacity))
+            capacity = next
         }
         let count = buffer.withUnsafeMutableBytes {
             read(STDIN_FILENO, $0.baseAddress! + length, capacity - length)
@@ -56,6 +72,11 @@ private func parent(of pid: pid_t) -> pid_t {
     return pid_t(info.pbi_ppid)
 }
 
+private func decodeCString(_ bytes: [CChar]) -> String {
+    let truncated = bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:))
+    return String(decoding: truncated, as: UTF8.self)
+}
+
 /// The agent process: the first ancestor that isn't a shell wrapping the hook command.
 private func agentProcess() -> pid_t {
     let shells: Set<String> = ["sh", "bash", "zsh", "dash", "fish"]
@@ -64,7 +85,7 @@ private func agentProcess() -> pid_t {
     while pid > 1 && depth < 4 {
         var name = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
         proc_name(pid, &name, UInt32(name.count))
-        if !shells.contains(String(cString: name)) { return pid }
+        if !shells.contains(decodeCString(name)) { return pid }
         pid = parent(of: pid)
         depth += 1
     }
@@ -85,6 +106,11 @@ private func controllingTTY() -> String? {
 
 private func environment(_ name: String) -> String? {
     getenv(name).map { String(cString: $0) }
+}
+
+private func basename(of path: String) -> String {
+    guard let slash = path.lastIndex(of: "/") else { return path }
+    return String(path[path.index(after: slash)...])
 }
 
 /// The header object, built up one `"key":"value"` pair at a time.
@@ -134,10 +160,15 @@ private func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
 /// Reads the island's reply, up to the island closing the connection.
 /// Returns nothing when there's no reply, or it's too big to be one.
 private func readReply(_ fd: Int32) -> [UInt8] {
-    var buffer = [UInt8](repeating: 0, count: maxReply)
+    var buffer = [UInt8](repeating: 0, count: 4 * 1024)
     var length = 0
     while length < maxReply {
-        let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress! + length, maxReply - length) }
+        if length == buffer.count {
+            let next = min(buffer.count * 2, maxReply)
+            buffer.append(contentsOf: repeatElement(0, count: next - buffer.count))
+        }
+        let available = buffer.count - length
+        let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress! + length, available) }
         if count == 0 { return Array(buffer[..<length]) }
         if count < 0 {
             if errno == EINTR { continue }
@@ -172,12 +203,23 @@ private func connectToIsland(at path: String) -> Int32? {
 }
 
 private func run() {
+    let arguments = CommandLine.arguments
+    let invokedAsCustom = !arguments.isEmpty && basename(of: arguments[0]) == "island-agent"
+    let agentArg = arguments.count > 2 ? arguments[2] : (invokedAsCustom ? "custom" : nil)
+    if agentArg == "gemini" || agentArg == "cursor" {
+        needsEmptyJSONOnExit = 1
+    }
+
     // Never hold the agent up, and never die of a closed socket
-    signal(SIGALRM) { _ in _exit(0) }
+    signal(SIGALRM) { _ in
+        writeEmptyJSONIfNeeded()
+        _exit(0)
+    }
     signal(SIGPIPE, SIG_IGN)
     alarm(3)
 
-    let arguments = CommandLine.arguments
+    defer { writeEmptyJSONIfNeeded() }
+
     guard let payload = readStdin(), arguments.count >= 2, !payload.isEmpty else { return }
     guard let fd = connectToIsland(at: arguments[1]) else { return }
     defer { close(fd) }
@@ -191,7 +233,7 @@ private func run() {
     var cwd = [CChar](repeating: 0, count: Int(PATH_MAX))
     var header = Header()
     header.add("time", time)
-    header.add("agent", arguments.count > 2 ? arguments[2] : nil)
+    header.add("agent", agentArg)
     if waitsForReply { header.add("can_reply", "1") }
     header.add("agent_pid", String(agentProcess()))
     header.add("tty", controllingTTY())
@@ -199,7 +241,7 @@ private func run() {
     header.add("term_program", environment("TERM_PROGRAM"))
     header.add("iterm_session_id", environment("ITERM_SESSION_ID"))
     // Agents run hooks in the session's directory; not every agent puts it in the event
-    header.add("cwd", getcwd(&cwd, cwd.count) != nil ? String(cString: cwd) : nil)
+    header.add("cwd", getcwd(&cwd, cwd.count) != nil ? decodeCString(cwd) : nil)
 
     guard writeAll(fd, header.line), writeAll(fd, payload) else { return }
     // The island reads up to the end of the event
@@ -208,7 +250,10 @@ private func run() {
     if waitsForReply {
         alarm(waitSeconds)
         let reply = readReply(fd)
-        if !reply.isEmpty { writeAll(STDOUT_FILENO, reply) }
+        if !reply.isEmpty {
+            wroteOutput = 1
+            writeAll(STDOUT_FILENO, reply)
+        }
     }
 }
 

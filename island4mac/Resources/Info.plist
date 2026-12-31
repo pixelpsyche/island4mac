@@ -17,6 +17,10 @@
     <string>$(APP_DISPLAY_NAME)</string>
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
     <key>CFBundleShortVersionString</key>
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
@@ -74,9 +78,9 @@
         <string>en</string>
     </array>
     
-    <!-- App Icon -->
+    <!-- App Icon (AppIcon.icns for CLT builds, AppIcon asset catalog for Xcode builds) -->
     <key>CFBundleIconFile</key>
-    <string></string>
+    <string>AppIcon</string>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
 </dict>

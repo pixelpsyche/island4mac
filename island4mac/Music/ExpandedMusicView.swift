@@ -53,6 +53,9 @@ struct ExpandedMusicView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
+        .onAppear {
+            musicStore.loadArtworkIfNeeded()
+        }
         .onChange(of: musicStore.songTitle) { oldTitle, newTitle in
             // Reset drag state when the track changes
             if newTitle != oldTitle && !oldTitle.isEmpty {
@@ -72,10 +75,15 @@ struct ExpandedMusicView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
     
+    @ViewBuilder
     private var progressStrip: some View {
-        // The island runs the progress itself, from where the track was at a given time
-        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-            progressStrip(at: musicStore.estimatedPlaybackPosition(at: timeline.date))
+        // Only tick while actively playing; paused/stopped states stay at zero timer overhead
+        if musicStore.isPlaying && musicStore.playbackRate > 0 {
+            TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                progressStrip(at: musicStore.estimatedPlaybackPosition(at: timeline.date))
+            }
+        } else {
+            progressStrip(at: musicStore.estimatedPlaybackPosition(at: Date()))
         }
     }
 
@@ -177,9 +185,14 @@ struct ExpandedMusicView: View {
 struct LyricsView: View {
     @ObservedObject var musicStore: NowPlayingStore
     
+    @ViewBuilder
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-            lyrics(at: musicStore.estimatedPlaybackPosition(at: timeline.date))
+        if musicStore.isPlaying && musicStore.playbackRate > 0 && musicStore.hasSyncedLyrics {
+            TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                lyrics(at: musicStore.estimatedPlaybackPosition(at: timeline.date))
+            }
+        } else {
+            lyrics(at: musicStore.estimatedPlaybackPosition(at: Date()))
         }
     }
 

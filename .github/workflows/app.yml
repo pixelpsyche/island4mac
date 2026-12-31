@@ -1,0 +1,60 @@
+name: App CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Run unit tests (island4macTests)
+        run: |
+          xcodebuild test \
+            -project island4mac.xcodeproj \
+            -scheme island4mac \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build/TestDD \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=
+
+      - name: Build Release archive (unsigned for local Developer ID signing & notarization)
+        run: |
+          xcodebuild archive \
+            -project island4mac.xcodeproj \
+            -scheme island4mac \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/ReleaseDD \
+            -archivePath build/Release/island4mac.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=
+          APP="build/Release/island4mac.xcarchive/Products/Applications/island4mac.app"
+          test -d "$APP"
+          # Ensure AppIcon.icns is present alongside compiled Assets.car
+          if [ -f island4mac/Resources/AppIcon.icns ] && [ ! -f "$APP/Contents/Resources/AppIcon.icns" ]; then
+            cp -X island4mac/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "$APP" build/Release/island4mac-unsigned.app.zip
+          ls -lh build/Release/island4mac-unsigned.app.zip
+
+      - name: Upload unsigned Release app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: island4mac-release-app
+          path: build/Release/island4mac-unsigned.app.zip
+          retention-days: 14

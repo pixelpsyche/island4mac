@@ -8,7 +8,7 @@ import AppKit
 final class AudioSpectrum: NSView {
     private var barLayers: [CAShapeLayer] = []
     private var barScales: [CGFloat] = []
-    private var isPlaying: Bool = true
+    private var isPlaying: Bool = false
     private var animationTimer: Timer?
 
     override init(frame frameRect: NSRect) {
@@ -25,6 +25,21 @@ final class AudioSpectrum: NSView {
 
     deinit {
         animationTimer?.invalidate()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateAnimationState()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        stopAnimating()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateAnimationState()
     }
 
     private func setupBars() {
@@ -61,16 +76,28 @@ final class AudioSpectrum: NSView {
 
     private func startAnimating() {
         guard animationTimer == nil else { return }
-        // Use a longer interval to reduce CPU usage
-        animationTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.updateBars()
+        // Use a longer interval with tolerance so macOS can coalesce wakeups and cut idle CPU
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateBars()
+            }
         }
+        timer.tolerance = 0.05
+        animationTimer = timer
     }
 
-    private func stopAnimating() {
+    fileprivate func stopAnimating() {
         animationTimer?.invalidate()
         animationTimer = nil
         resetBars()
+    }
+
+    private func updateAnimationState() {
+        if isPlaying && window != nil && !isHiddenOrHasHiddenAncestor {
+            startAnimating()
+        } else {
+            stopAnimating()
+        }
     }
 
     private func updateBars() {
@@ -108,11 +135,7 @@ final class AudioSpectrum: NSView {
 
     func setPlaying(_ playing: Bool) {
         isPlaying = playing
-        if isPlaying {
-            startAnimating()
-        } else {
-            stopAnimating()
-        }
+        updateAnimationState()
     }
 }
 
@@ -127,6 +150,10 @@ struct AudioSpectrumView: NSViewRepresentable {
 
     func updateNSView(_ nsView: AudioSpectrum, context: Context) {
         nsView.setPlaying(isPlaying)
+    }
+
+    static func dismantleNSView(_ nsView: AudioSpectrum, coordinator: ()) {
+        nsView.stopAnimating()
     }
 }
 

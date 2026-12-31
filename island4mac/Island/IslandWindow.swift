@@ -80,6 +80,10 @@ final class IslandWindow {
         let container = NSView(frame: .zero)
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.clear.cgColor
+        container.layer?.masksToBounds = true
+        container.layer?.shadowOpacity = 0
+        container.layer?.shadowRadius = 0
+        container.layer?.shadowOffset = .zero
         container.addSubview(hostingView)
 
         self.hostingView = hostingView
@@ -92,8 +96,14 @@ final class IslandWindow {
     /// Takes the island off screen for good (its display went away, or "all screens" was turned off)
     func close() {
         pendingShrink?.cancel()
+        pendingShrink = nil
+        pendingShrinkTarget = nil
         cancellables.removeAll()
+        appState.isPanelOnScreen = false
+        appState.deactivateIsland()
         panel.orderOut(nil)
+        // Release the NSHostingView immediately so SwiftUI subtrees and NSEvent monitors tear down
+        panel.contentView = nil
     }
 
     private func setupObservers() {
@@ -125,7 +135,8 @@ final class IslandWindow {
         // Paused music only shows while the mouse rests on the notch
         appState.$isPeekingNotch
             .removeDuplicates()
-            .sink { [weak self] _ in
+            .sink { [weak self] peeking in
+                if peeking { NowPlayingStore.shared.loadArtworkIfNeeded() }
                 self?.scheduleWindowUpdate()
             }
             .store(in: &cancellables)
@@ -135,6 +146,7 @@ final class IslandWindow {
             .sink { [weak self] in
                 guard let self else { return }
                 IslandController.shared.returnFocus(from: self.panel)
+                IslandController.shared.scheduleIdlePurgeIfNeeded()
             }
             .store(in: &cancellables)
     }
@@ -147,11 +159,21 @@ final class IslandWindow {
     private func updatePanelVisibility() {
         let coveredByVideo = currentDisplayID.map { FullScreenVideo.shared.displays.contains($0) } ?? false
         let shows = appState.isIslandVisible && !coveredByVideo
+        if appState.isPanelOnScreen != shows {
+            appState.isPanelOnScreen = shows
+        }
         guard shows != panel.isVisible else { return }
         if shows {
             panel.orderFront(nil)
         } else {
             panel.orderOut(nil)
+            // If hidden while collapsed with a pending shrink, shrink immediately instead of holding a large backing store offscreen
+            if appState.islandMode == .compact, let target = pendingShrinkTarget {
+                pendingShrink?.cancel()
+                pendingShrink = nil
+                pendingShrinkTarget = nil
+                setPanelFrame(target)
+            }
         }
     }
 
@@ -204,6 +226,10 @@ final class IslandWindow {
         pendingShrink = nil
         pendingShrinkTarget = nil
 
+        if mode == .expanded {
+            IslandController.shared.cancelIdlePurge()
+        }
+
         // Same display: first cover all the area the island occupies now and will occupy
         let current = panel.frame
         let immediate = current.intersects(screen.frame) ? current.union(target) : target
@@ -218,7 +244,10 @@ final class IslandWindow {
             appState.liveActivity = shown
         }
 
-        guard !framesAreEffectivelyEqual(immediate, target) else { return }
+        guard !framesAreEffectivelyEqual(immediate, target) else {
+            layoutCanvas()
+            return
+        }
         let shrink = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingShrink = nil
@@ -241,13 +270,24 @@ final class IslandWindow {
         appState.updateNotchRegion(frame)
     }
 
-    /// The canvas: the expanded island plus spring-bounce headroom, pinned to the panel's top edge and horizontally centered on the notch (the screen's center line);
+    /// The canvas: full expanded size + spring-bounce headroom while open or settling, shrunk tightly to the
+    /// compact panel once collapsed and settled so AppKit/Metal don't retain an oversized backing layer at idle.
+    /// Pinned to the panel's top edge and horizontally centered on the notch (the screen's center line);
     /// when the collapsed island's wings differ in width the panel is asymmetric, so it can't be centered on the panel
     private func layoutCanvas() {
         guard let container = panel.contentView else { return }
-        let size = NotchMetrics.canvasSize(notch: appState.notchSize, largeDisplay: appState.isOnLargeDisplay)
         let bounds = container.bounds
         let screenMidX = currentScreen?.frame.midX ?? panel.frame.midX
+        let size: CGSize
+        if appState.islandMode == .expanded || pendingShrink != nil {
+            size = NotchMetrics.canvasSize(notch: appState.notchSize, largeDisplay: appState.isOnLargeDisplay)
+        } else {
+            let halfWidth = max(screenMidX - panel.frame.minX, panel.frame.maxX - screenMidX)
+            size = CGSize(
+                width: max(panel.frame.width, halfWidth * 2) + 2 * NotchMetrics.overshootMargin,
+                height: max(panel.frame.height, 1)
+            )
+        }
         let frame = NSRect(
             x: screenMidX - panel.frame.minX - size.width / 2,
             y: bounds.height - size.height,

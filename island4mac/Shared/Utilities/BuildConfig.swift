@@ -8,7 +8,7 @@ enum BuildConfig {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// The Debug configuration builds the dev app (`com.nyaaorick.island4mac.dev`, "island4mac Dev")
+    /// The Debug configuration builds the dev app (`com.pixelpsyche.island4mac.dev`, "island4mac Dev")
     nonisolated static var isDevBuild: Bool {
         Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
     }

@@ -63,13 +63,15 @@ final class PluginImageLoader {
     static let maxDownloadSize = 5 * 1024 * 1024
 
     private let cache = NSCache<NSString, NSImage>()
+    private var fileKeys = Set<NSString>()
 
     private init() {
-        cache.countLimit = 200
+        cache.countLimit = 48
+        cache.totalCostLimit = 8 * 1024 * 1024 // 8 MB
     }
 
     func image(for image: PluginImage, size: CGFloat) async -> NSImage? {
-        let key = "\(image)@\(Int(size))" as NSString
+        let key = Self.cacheKey(for: image, size: size)
         if let cached = cache.object(forKey: key) { return cached }
         let loaded: NSImage?
         switch image {
@@ -87,7 +89,45 @@ final class PluginImageLoader {
                   data.count <= Self.maxDownloadSize else { return nil }
             loaded = NSImage(data: data)
         }
-        if let loaded { cache.setObject(loaded, forKey: key) }
+        if let loaded {
+            let rep = loaded.representations.first
+            let cost = max(1, (rep?.pixelsWide ?? Int(loaded.size.width)) * (rep?.pixelsHigh ?? Int(loaded.size.height)) * 4)
+            cache.setObject(loaded, forKey: key, cost: cost)
+            if case .file = image { fileKeys.insert(key) }
+        }
         return loaded
+    }
+
+    /// Drops cached file thumbnails (e.g. when the Files tab collapses) without disturbing app icons or remote cover art
+    func clearFileThumbnails() {
+        for key in fileKeys { cache.removeObject(forKey: key) }
+        fileKeys.removeAll()
+    }
+
+    /// Evicts all cached images when the island settles into idle so memory returns promptly to macOS
+    func purgeForIdle() {
+        cache.removeAllObjects()
+        fileKeys.removeAll()
+    }
+
+    /// Removes cached entries matching `image` (e.g. artwork when playback stops)
+    func remove(_ image: PluginImage) {
+        let prefix = "\(image)@"
+        if case .file = image {
+            let matching = fileKeys.filter { ($0 as String).hasPrefix(prefix) }
+            for key in matching {
+                cache.removeObject(forKey: key)
+                fileKeys.remove(key)
+            }
+        } else {
+            // URL and app icons are rare; drop common display sizes if cached
+            for size in [16, 20, 24, 32, 48, 56, 64, 80, 96, 120, 128, 160, 200, 256] {
+                cache.removeObject(forKey: "\(image)@\(size)" as NSString)
+            }
+        }
+    }
+
+    private static func cacheKey(for image: PluginImage, size: CGFloat) -> NSString {
+        "\(image)@\(Int(size))" as NSString
     }
 }

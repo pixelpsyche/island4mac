@@ -48,13 +48,26 @@ struct CompactMusicLiveActivityView: View {
                     )
                     .frame(height: 13)
 
-                    // Lyrics (real-time) or artist line
+                    // Lyrics (real-time only while playing synced lyrics) or artist line
                     Group {
                         if settings.get(SettingsDefaults.enableLyrics) {
-                            TimelineView(.animation(minimumInterval: 0.25)) { timeline in
-                                let elapsed = musicStore.estimatedPlaybackPosition(at: timeline.date)
-                                let line = compactLyricsLine(elapsed: elapsed)
+                            if musicStore.isPlaying && musicStore.playbackRate > 0 && musicStore.hasSyncedLyrics {
+                                TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                                    let elapsed = musicStore.estimatedPlaybackPosition(at: timeline.date)
+                                    let line = compactLyricsLine(elapsed: elapsed)
 
+                                    IslandMarqueeText(
+                                        text: .constant(line),
+                                        font: .system(size: 10, weight: .medium),
+                                        nsFont: .systemFont(ofSize: 10, weight: .medium),
+                                        textColor: Color.white.opacity(0.65),
+                                        frameWidth: textWidth,
+                                        centersWhenFitting: true
+                                    )
+                                    .id(line)
+                                }
+                            } else {
+                                let line = compactLyricsLine(elapsed: musicStore.estimatedPlaybackPosition(at: Date()))
                                 IslandMarqueeText(
                                     text: .constant(line),
                                     font: .system(size: 10, weight: .medium),
@@ -96,10 +109,14 @@ struct CompactMusicLiveActivityView: View {
                             }
                             .accessibilityHidden(true)
                     } else {
-                        Image(systemName: "waveform")
+                        let icon = Image(systemName: "waveform")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundColor(musicStore.isPlaying ? .green : Color.white.opacity(0.35))
-                            .symbolEffect(.bounce, options: .repeating, value: musicStore.isPlaying)
+                        if musicStore.isPlaying {
+                            icon.symbolEffect(.pulse, options: .repeating, isActive: true)
+                        } else {
+                            icon
+                        }
                     }
                 }
                 .frame(width: slot)
@@ -131,62 +148,73 @@ private struct CompactMusicProgressBar: View {
     let accent: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: musicStore.playbackRate > 0 ? 0.2 : nil)) { timeline in
-            GeometryReader { geo in
-                let duration = musicStore.songDuration
-                let elapsed = isSeeking ? seekTime : musicStore.estimatedPlaybackPosition(at: timeline.date)
-                let progress = duration > 0 ? min(1.0, max(0.0, elapsed / duration)) : 0
-
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
-
-                    if duration > 0 {
-                        Capsule()
-                            .fill(accent.opacity(0.9))
-                            .frame(width: geo.size.width * progress)
-                            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: progress)
-                    } else if musicStore.isPlaying {
-                        // Indeterminate shimmer when duration is unknown
-                        let barWidth = max(12, geo.size.width * 0.35)
-                        let period: TimeInterval = 1.3
-                        let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-                        let x = reduceMotion ? 0 : (CGFloat(phase) * (geo.size.width + barWidth) - barWidth)
-
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent.opacity(0.25), accent.opacity(0.85), accent.opacity(0.25)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: barWidth)
-                            .offset(x: x)
-                    }
+        Group {
+            // Only schedule a TimelineView while actively playing; passing nil to .animation(...) ticks at full refresh rate
+            if musicStore.isPlaying && musicStore.playbackRate > 0 {
+                TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+                    barContent(at: timeline.date)
                 }
-                // A thin line, in a slightly taller strip that's easier to grab for seeking
-                .frame(height: 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    duration > 0
-                    ? DragGesture(minimumDistance: 0)
-                        .onChanged { gesture in
-                            let width = max(CGFloat(1), geo.size.width)
-                            let pct = min(1.0, max(0.0, Double(gesture.location.x / width)))
-                            seekTime = pct * duration
-                            if !isSeeking { isSeeking = true }
-                        }
-                        .onEnded { _ in
-                            let target = min(max(0, seekTime), duration)
-                            isSeeking = false
-                            musicStore.seek(to: target)
-                        }
-                    : nil
-                )
-                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSeeking)
+            } else {
+                barContent(at: Date())
             }
         }
         .frame(height: 4)
+    }
+
+    private func barContent(at date: Date) -> some View {
+        GeometryReader { geo in
+            let duration = musicStore.songDuration
+            let elapsed = isSeeking ? seekTime : musicStore.estimatedPlaybackPosition(at: date)
+            let progress = duration > 0 ? min(1.0, max(0.0, elapsed / duration)) : 0
+
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+
+                if duration > 0 {
+                    Capsule()
+                        .fill(accent.opacity(0.9))
+                        .frame(width: geo.size.width * progress)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.25), value: progress)
+                } else if musicStore.isPlaying {
+                    // Indeterminate shimmer when duration is unknown
+                    let barWidth = max(12, geo.size.width * 0.35)
+                    let period: TimeInterval = 1.3
+                    let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+                    let x = reduceMotion ? 0 : (CGFloat(phase) * (geo.size.width + barWidth) - barWidth)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.opacity(0.25), accent.opacity(0.85), accent.opacity(0.25)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: barWidth)
+                        .offset(x: x)
+                }
+            }
+            // A thin line, in a slightly taller strip that's easier to grab for seeking
+            .frame(height: 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                duration > 0
+                ? DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        let width = max(CGFloat(1), geo.size.width)
+                        let pct = min(1.0, max(0.0, Double(gesture.location.x / width)))
+                        seekTime = pct * duration
+                        if !isSeeking { isSeeking = true }
+                    }
+                    .onEnded { _ in
+                        let target = min(max(0, seekTime), duration)
+                        isSeeking = false
+                        musicStore.seek(to: target)
+                    }
+                : nil
+            )
+            .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSeeking)
+        }
     }
 }

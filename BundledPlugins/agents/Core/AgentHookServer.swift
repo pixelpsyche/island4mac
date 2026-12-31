@@ -46,7 +46,8 @@ nonisolated final class AgentHookReply: @unchecked Sendable {
 }
 
 /// Receives agent hook events from island-claude-hook on a Unix socket only this user can reach.
-/// Each connection carries one event; they are parsed off the main thread.
+/// Pure event-driven DispatchSource I/O (zero polling timers when idle); each connection is parsed
+/// off the main thread inside an autoreleasepool.
 nonisolated final class AgentHookServer: @unchecked Sendable {
     enum ServerError: Error {
         case pathTooLong
@@ -57,12 +58,12 @@ nonisolated final class AgentHookServer: @unchecked Sendable {
     /// Given the connection to reply on when the hook waits for the island to answer or allow
     private let onEvent: @Sendable (AgentHookEvent, AgentHookReply?) -> Void
     private let queue = DispatchQueue(label: "AgentHookServer")
-    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "AgentHook")
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.pixelpsyche.island4mac", category: "AgentHook")
     /// Only touched on `queue`
     private var listenSource: DispatchSourceRead?
 
-    /// Largest event accepted; tool output can be big, but not this big
-    private static let maxEventSize = 32 * 1024 * 1024
+    /// Largest event accepted; matches the helper's 16 MB limit
+    private static let maxEventSize = 16 * 1024 * 1024
     /// Events after which the session's title is looked up
     private static let titleEvents: Set<AgentHookEvent.Kind> = [.sessionStart, .userPromptSubmit, .stop, .postCompact]
 
@@ -111,27 +112,37 @@ nonisolated final class AgentHookServer: @unchecked Sendable {
         queue.sync {
             listenSource?.cancel()
             listenSource = nil
+            unlink(socketURL.path)
         }
     }
 
     private func acceptConnections(on fd: Int32) {
         while true {
             let client = accept(fd, nil, nil)
-            guard client >= 0 else { return } // No more pending connections
+            if client < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { return }
+                return
+            }
             // Accepted sockets inherit O_NONBLOCK; read this one blocking, with a timeout instead
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
             var timeout = timeval(tv_sec: 2, tv_usec: 0)
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
             DispatchQueue.global(qos: .utility).async { [onEvent, logger] in
-                guard let data = Self.readAll(from: client), var event = AgentHookEvent(forwarded: data) else {
+                let parsed: AgentHookEvent? = autoreleasepool {
+                    guard let data = Self.readAll(from: client), var event = AgentHookEvent(forwarded: data) else {
+                        return nil
+                    }
+                    // Agents name a session a little after it starts, and the title can be renamed later
+                    if event.sessionTitle == nil, Self.titleEvents.contains(event.kind) {
+                        event.sessionTitle = Self.title(of: event)
+                    }
+                    return event
+                }
+                guard let event = parsed else {
                     logger.debug("Ignored an unreadable hook event")
                     close(client)
                     return
-                }
-                // Agents name a session a little after it starts, and the title can be renamed later
-                if Self.titleEvents.contains(event.kind) {
-                    event.sessionTitle = Self.title(of: event)
                 }
                 // Keep the connection only while there's something the island can answer
                 if event.canReply, event.kind == .permissionRequest, event.questions != nil || event.permission != nil {
@@ -150,15 +161,15 @@ nonisolated final class AgentHookServer: @unchecked Sendable {
             return event.transcriptPath.flatMap { ClaudeTranscript.title(at: URL(fileURLWithPath: $0)) }
         case .codex:
             return CodexSessionIndex.title(forSession: event.sessionID, in: CodexSessionIndex.indexURL(forTranscript: event.transcriptPath))
-        case .zcode:
-            // ZCode's transcript_path is a throwaway file holding only the latest message
+        case .zcode, .gemini, .cursor, .custom:
+            // ZCode's transcript_path holds only the latest message; Gemini/Cursor use different formats
             return nil
         }
     }
 
     private static func readAll(from fd: Int32) -> Data? {
         var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
             let count = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
             if count == 0 { return data }

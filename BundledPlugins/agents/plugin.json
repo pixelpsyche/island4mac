@@ -3,7 +3,7 @@
   "command" : [
     "./agents"
   ],
-  "description" : "Claude Code, Codex and ZCode sessions; answer their questions in the island",
+  "description" : "Claude Code, Codex, ZCode, Gemini CLI, Cursor and custom agents; answer their questions in the island",
   "id" : "agents",
   "name" : "Agents",
   "preferences" : [
@@ -29,5 +29,5 @@
   "priority" : "high",
   "protocol" : 4,
   "symbol" : "terminal",
-  "version" : "1.1.0"
+  "version" : "1.2.0"
 }

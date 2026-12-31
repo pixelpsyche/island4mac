@@ -12,10 +12,55 @@ extension AgentSession {
         }
     }
 
+    /// Short tool name extracted from `activity` (e.g., "Bash" from "Bash · Run tests")
+    var compactToolName: String? {
+        guard let activity, !activity.isEmpty else { return nil }
+        let raw = activity.components(separatedBy: " · ").first ?? activity
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.count > 16 ? String(trimmed.prefix(15)) + "…" : trimmed
+    }
+
     /// Beside the notch: finished tasks out of all of them, otherwise how long the turn has run
     func progressText(at now: Date) -> String? {
         if !tasks.isEmpty { return "\(completedTaskCount)/\(tasks.count)" }
         return elapsed(at: now).map(Self.formatDuration)
+    }
+
+    /// Rich, concise status text beside the notch (active tool, waiting prompt, progress/duration)
+    func compactStatusText(at now: Date) -> String {
+        switch status {
+        case .needsPermission:
+            if isAsking { return "Question" }
+            if let tool = compactToolName { return "Allow \(tool)" }
+            return "Permission"
+        case .compacting:
+            if let elapsed = elapsed(at: now).map(Self.formatDuration) {
+                return "Compacting \(elapsed)"
+            }
+            return "Compacting"
+        case .working:
+            let progress = progressText(at: now)
+            if let tool = compactToolName, let progress {
+                return "\(tool) \(progress)"
+            }
+            return toolOrFallback(tool: compactToolName, progress: progress)
+        case .done:
+            if let elapsed = elapsed(at: now).map(Self.formatDuration) {
+                return "Done \(elapsed)"
+            }
+            return "Done"
+        case .failed:
+            return "Failed"
+        case .idle:
+            return "Ready"
+        }
+    }
+
+    private func toolOrFallback(tool: String?, progress: String?) -> String {
+        if let tool { return tool }
+        if let progress { return progress }
+        return statusText
     }
 
     /// The colored line under "You: …" while the agent works or waits

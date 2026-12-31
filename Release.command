@@ -1,40 +1,98 @@
 #!/usr/bin/env swift
-// Builds a release: the Release configuration, signed with the self-signed "island4mac Release" certificate, as
-// build/Release/island4mac.dmg. With --publish it also publishes the DMG as the GitHub release v<version>, with the
-// version's section of spec/docs/08-changelog.md as its notes; installed copies find it there when they launch (UpdateClient).
-// The whole process and where the certificate lives: spec/docs/06-dev-builds-and-releases.md and spec/skills/release. Swift, so the repo stays Swift-only.
+// Builds a Pixel Psyche LLC Developer ID signed release of island4mac (zero Xcode required)
+// using scripts/build-release.sh, producing build/Release/island4mac-<version>.dmg and
+// build/Release/island4mac.dmg (plus SHA-256 checksums).
+//
+// Usage:
+//   ./Release.command                              build & Developer ID sign v2.0.0 DMGs
+//   ./Release.command --notarize macdrive-notary   also Apple-notarize, staple & spctl-verify
+//   ./Release.command --publish                    also publish GitHub release v<version>
+//   ./Release.command --version 2.0.0 --build 200  override version/build number
+//   ./Release.command --no-sign                    ad-hoc compile & bundle smoke test
 import Foundation
 
-let identity = "island4mac Release"
-/// SHA-1 of that certificate. Installed copies only take an update signed with it, and macOS keeps their permissions
-/// only for it, so a release signed with any other certificate is refused here
-let certificateHash = "0549e796d95b726aaf3976ba02629b29b8367590"
-let bundleID = "com.nyaaorick.island4mac"
+let teamID = "3K364SBQT3"
+let identity = ProcessInfo.processInfo.environment["ISLAND4MAC_SIGN_IDENTITY"]
+    ?? "Developer ID Application: Pixel Psyche LLC (\(teamID))"
+let bundleID = "com.pixelpsyche.island4mac"
 
-let publish = CommandLine.arguments.contains("--publish")
+var version = "2.0.0"
+var buildNumber = "200"
+var notaryProfile: String?
+var publish = false
+var noSign = false
+
+let args = CommandLine.arguments
+var idx = 1
+while idx < args.count {
+    switch args[idx] {
+    case "--publish":
+        publish = true
+    case "--no-sign", "--adhoc":
+        noSign = true
+    case "--notarize":
+        guard idx + 1 < args.count else {
+            fputs("error: --notarize requires a notarytool keychain profile name\n", stderr)
+            exit(2)
+        }
+        notaryProfile = args[idx + 1]
+        idx += 1
+    case "--version":
+        guard idx + 1 < args.count else {
+            fputs("error: --version requires a version string\n", stderr)
+            exit(2)
+        }
+        version = args[idx + 1]
+        idx += 1
+    case "--build":
+        guard idx + 1 < args.count else {
+            fputs("error: --build requires a build number\n", stderr)
+            exit(2)
+        }
+        buildNumber = args[idx + 1]
+        idx += 1
+    case "-h", "--help":
+        print("""
+        Usage: ./Release.command [options]
+          --notarize <profile>   Submit DMG to Apple Notarization, staple & spctl-verify (e.g. macdrive-notary)
+          --publish              Publish GitHub release v<version> with DMGs and checksums
+          --version <ver>        Bundle marketing version (default: 2.0.0)
+          --build <num>          Bundle build number (default: 200)
+          --no-sign              Ad-hoc compile & bundle smoke test (cannot be combined with --publish/--notarize)
+        """)
+        exit(0)
+    default:
+        fputs("error: unknown flag '\(args[idx])'\n", stderr)
+        exit(2)
+    }
+    idx += 1
+}
+
 let root = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+let buildScript = root.appendingPathComponent("scripts/build-release.sh")
 let output = root.appendingPathComponent("build/Release")
-let archive = output.appendingPathComponent("island4mac.xcarchive")
-let app = archive.appendingPathComponent("Products/Applications/island4mac.app")
-let dmg = output.appendingPathComponent("island4mac.dmg")
+let versionedDMG = output.appendingPathComponent("island4mac-\(version).dmg")
+let latestDMG = output.appendingPathComponent("island4mac.dmg")
+let checksumFile = output.appendingPathComponent("island4mac-\(version).dmg.sha256")
+let app = output.appendingPathComponent("island4mac.app")
+let tag = "v\(version)"
 
 @discardableResult
-func run(_ tool: String, _ args: [String]) -> Int32 {
+func run(_ tool: String, _ arguments: [String]) -> Int32 {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: tool)
-    process.arguments = args
+    process.arguments = arguments
     process.currentDirectoryURL = root
     do { try process.run() } catch { return 127 }
     process.waitUntilExit()
     return process.terminationStatus
 }
 
-/// The tool's output, trimmed, or nil when it fails
-func capture(_ tool: String, _ args: [String]) -> String? {
+func capture(_ tool: String, _ arguments: [String]) -> String? {
     let process = Process()
     let pipe = Pipe()
     process.executableURL = URL(fileURLWithPath: tool)
-    process.arguments = args
+    process.arguments = arguments
     process.currentDirectoryURL = root
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
@@ -46,20 +104,26 @@ func capture(_ tool: String, _ args: [String]) -> String? {
 }
 
 func fail(_ message: String) -> Never {
-    print("\n\(message)")
-    print("Press Return to close.")
-    _ = readLine()
+    fputs("\nerror: \(message)\n", stderr)
+    if isatty(STDIN_FILENO) != 0 {
+        fputs("Press Return to close.\n", stderr)
+        _ = readLine()
+    }
     exit(1)
 }
 
-/// What spec/docs/08-changelog.md says under "## <version>", up to the next "## "
+/// Extract "## <version>" section from spec/docs/08-changelog.md.
 func changelog(for version: String) -> String? {
-    guard let text = try? String(contentsOf: root.appendingPathComponent("spec/docs/08-changelog.md"), encoding: .utf8) else { return nil }
+    guard let text = try? String(contentsOf: root.appendingPathComponent("spec/docs/08-changelog.md"), encoding: .utf8) else {
+        return nil
+    }
     var section: [Substring]?
     for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
         if line.hasPrefix("## ") {
             if section != nil { break }
-            if line.dropFirst(3).split(separator: " ").first == Substring(version) { section = [] }
+            if line.dropFirst(3).split(separator: " ").first == Substring(version) {
+                section = []
+            }
         } else {
             section?.append(line)
         }
@@ -68,86 +132,106 @@ func changelog(for version: String) -> String? {
     return notes.isEmpty ? nil : notes
 }
 
-// 1. The certificate, and the version (MARKETING_VERSION)
-guard capture("/usr/bin/security", ["find-identity", "-p", "codesigning"])?.contains("\"\(identity)\"") == true else {
-    fail("No \"\(identity)\" certificate in the keychain. Import its .p12 backup (spec/docs/06-dev-builds-and-releases.md).")
+if publish && noSign {
+    fail("--publish cannot be used with --no-sign.")
 }
-let settings = capture("/usr/bin/xcodebuild", ["-project", "island4mac.xcodeproj", "-target", "island4mac",
-                                               "-configuration", "Release", "-showBuildSettings"]) ?? ""
-guard let version = settings.split(separator: "\n")
-    .map({ $0.trimmingCharacters(in: .whitespaces) })
-    .first(where: { $0.hasPrefix("MARKETING_VERSION = ") })?
-    .dropFirst("MARKETING_VERSION = ".count) else { fail("Couldn't read MARKETING_VERSION.") }
-let tag = "v\(version)"
-let notes = changelog(for: String(version))
+if notaryProfile != nil && noSign {
+    fail("--notarize cannot be used with --no-sign.")
+}
 
-// 2. Publishing needs a clean, pushed commit, a changelog section and a version not yet released
+if !noSign {
+    guard capture("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"])?.contains(identity) == true else {
+        fail("Signing identity not found in keychain: \"\(identity)\".")
+    }
+}
+
+let notes = changelog(for: version)
 if publish {
     guard capture("/usr/bin/git", ["status", "--porcelain"]) == "" else {
-        fail("Commit your changes first: a release is built from a commit.")
+        fail("Commit your changes first: a release is built from a clean commit.")
     }
     guard let remotes = capture("/usr/bin/git", ["branch", "-r", "--contains", "HEAD"]), !remotes.isEmpty else {
         fail("Push this commit first.")
     }
-    guard notes != nil else { fail("spec/docs/08-changelog.md has no section \"## \(version)\". Add one: it becomes the release notes.") }
+    guard notes != nil else {
+        fail("spec/docs/08-changelog.md has no section \"## \(version)\". Add one: it becomes the release notes.")
+    }
     guard capture("/usr/bin/env", ["gh", "release", "view", tag]) == nil else {
-        fail("\(tag) is already released. Raise MARKETING_VERSION.")
+        fail("\(tag) is already released. Raise --version.")
     }
 } else if notes == nil {
     print("Note: spec/docs/08-changelog.md has no section \"## \(version)\" yet; --publish will need one.")
 }
 
-// 3. Build and sign
-try? FileManager.default.removeItem(at: output)
-print("Building \(version)...")
-let build = run("/usr/bin/xcodebuild", [
-    "-project", "island4mac.xcodeproj",
-    "-scheme", "island4mac",
-    "-configuration", "Release",
-    "-destination", "generic/platform=macOS",
-    "-derivedDataPath", root.appendingPathComponent("build").path,
-    "-archivePath", archive.path,
-    "-quiet",
-    "CODE_SIGN_STYLE=Manual",
-    "CODE_SIGN_IDENTITY=\(identity)",
-    "DEVELOPMENT_TEAM=",
-    "archive",
-])
-guard build == 0 else { fail("Build failed (xcodebuild exit \(build)). Check the output above.") }
+// Build, sign, package, and optionally notarize via scripts/build-release.sh.
+var buildArgs = [
+    buildScript.path,
+    "--version", version,
+    "--build", buildNumber,
+    "--bundle-id", bundleID,
+    "--out", output.path,
+]
+if noSign {
+    buildArgs.append("--no-sign")
+} else {
+    buildArgs.append(contentsOf: ["--identity", identity])
+}
+if let notaryProfile {
+    buildArgs.append(contentsOf: ["--notarize", notaryProfile])
+}
 
-// 4. Check what users will run: a valid signature, the release certificate and bundle id, the version
+let status = run("/bin/bash", buildArgs)
+guard status == 0 else {
+    fail("Build pipeline failed (scripts/build-release.sh exit \(status)).")
+}
+
+// Sanity-check built app metadata and signature requirement.
 guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path]) == 0 else {
-    fail("The app's signature doesn't verify.")
+    fail("Built app signature failed verification.")
 }
-let requirement = capture("/usr/bin/codesign", ["-d", "-r-", app.path]) ?? ""
-guard requirement.contains("identifier \"\(bundleID)\""), requirement.contains("certificate leaf = H\"\(certificateHash)\"") else {
-    fail("The app isn't signed with the release certificate: \(requirement)")
+let plist = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+guard plist?["CFBundleShortVersionString"] as? String == version else {
+    fail("Built app version mismatch: expected \(version), got \(plist?["CFBundleShortVersionString"] as? String ?? "nil").")
 }
-let built = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
-guard built == String(version) else { fail("The app says version \(built ?? "?"), not \(version).") }
+guard plist?["CFBundleIdentifier"] as? String == bundleID else {
+    fail("Built app bundle ID mismatch: expected \(bundleID), got \(plist?["CFBundleIdentifier"] as? String ?? "nil").")
+}
+if !noSign {
+    let req = capture("/usr/bin/codesign", ["-d", "-r-", app.path]) ?? ""
+    guard req.contains("identifier \"\(bundleID)\""), req.contains("subject.OU = \(teamID)") else {
+        fail("Unexpected designated requirement on built app: \(req)")
+    }
+}
 
-// 5. The DMG: the app beside a link to Applications, to drag it onto
-print("Making \(dmg.lastPathComponent)...")
-let staging = output.appendingPathComponent("dmg")
-try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-guard run("/usr/bin/ditto", [app.path, staging.appendingPathComponent(app.lastPathComponent).path]) == 0,
-      (try? FileManager.default.createSymbolicLink(atPath: staging.appendingPathComponent("Applications").path,
-                                                   withDestinationPath: "/Applications")) != nil,
-      run("/usr/bin/hdiutil", ["create", "-volname", "island4mac", "-srcfolder", staging.path, "-format", "ULFO",
-                               "-ov", "-quiet", dmg.path]) == 0 else { fail("Couldn't make the DMG.") }
-try? FileManager.default.removeItem(at: staging)
+guard FileManager.default.fileExists(atPath: versionedDMG.path),
+      FileManager.default.fileExists(atPath: latestDMG.path) else {
+    fail("Expected DMG artifacts missing in \(output.path).")
+}
 
-// 6. Publish
 guard publish, let notes else {
-    print("\nBuilt \(dmg.path)")
-    print("Publish it as \(tag) with: ./Release.command --publish")
+    print("\nReady: \(versionedDMG.path)")
+    print("Stable alias: \(latestDMG.path)")
+    if !noSign && notaryProfile == nil {
+        print("Notarize: ./Release.command --notarize macdrive-notary")
+    }
+    print("Publish:  ./Release.command --publish" + (notaryProfile.map { " --notarize \($0)" } ?? ""))
     exit(0)
 }
+
 let notesFile = output.appendingPathComponent("notes.md")
 try? notes.write(to: notesFile, atomically: true, encoding: .utf8)
 let commit = capture("/usr/bin/git", ["rev-parse", "HEAD"]) ?? "HEAD"
-guard run("/usr/bin/env", ["gh", "release", "create", tag, dmg.path, "--target", commit, "--latest",
-                           "--title", "island4mac \(version)", "--notes-file", notesFile.path]) == 0 else {
-    fail("gh couldn't create the release.")
+let ghStatus = run("/usr/bin/env", [
+    "gh", "release", "create", tag,
+    versionedDMG.path,
+    latestDMG.path,
+    checksumFile.path,
+    "--target", commit,
+    "--latest",
+    "--title", "island4mac \(version)",
+    "--notes-file", notesFile.path,
+])
+guard ghStatus == 0 else {
+    fail("gh release create failed (exit \(ghStatus)).")
 }
-print("\nPublished \(tag). Installed copies offer it the next time they launch.")
+print("\nPublished \(tag) with versioned DMG, island4mac.dmg alias, and SHA-256 checksum.")

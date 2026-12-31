@@ -34,16 +34,20 @@ nonisolated struct AgentHookInstaller {
 
     static func standard(_ agent: AgentKind) -> AgentHookInstaller {
         let fileManager = FileManager.default
+        let bundleID = Bundle(url: appBundleURL)?.bundleIdentifier
+            ?? Bundle.main.bundleIdentifier
+            ?? "com.pixelpsyche.island4mac"
         return AgentHookInstaller(
             agent: agent,
             homeURL: fileManager.homeDirectoryForCurrentUser,
             supportURL: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(Bundle(url: appBundleURL)?.bundleIdentifier ?? "com.nyaaorick.island4mac", isDirectory: true),
+                .appendingPathComponent(bundleID, isDirectory: true),
             bundledHelperURL: appBundleURL.appendingPathComponent("Contents/Helpers/\(helperName)")
         )
     }
 
-    static var all: [AgentHookInstaller] { AgentKind.allCases.map(standard) }
+    /// Installers for all agents whose config files the island manages
+    static var all: [AgentHookInstaller] { AgentKind.installableCases.map(standard) }
 
     /// The file the agent reads its hooks from
     var settingsURL: URL {
@@ -51,6 +55,9 @@ nonisolated struct AgentHookInstaller {
         case .claude: return homeURL.appendingPathComponent(".claude/settings.json")
         case .codex: return homeURL.appendingPathComponent(".codex/hooks.json")
         case .zcode: return homeURL.appendingPathComponent(".zcode/cli/config.json")
+        case .gemini: return homeURL.appendingPathComponent(".gemini/settings.json")
+        case .cursor: return homeURL.appendingPathComponent(".cursor/hooks.json")
+        case .custom: return homeURL.appendingPathComponent(".config/island4mac/agent-hooks.json")
         }
     }
 
@@ -59,7 +66,7 @@ nonisolated struct AgentHookInstaller {
     /// Short name: Unix socket paths are limited to 104 bytes
     var socketURL: URL { supportURL.appendingPathComponent("hook.sock") }
 
-    /// Events the island listens to: the ones the agent has out of Claude Code's
+    /// Events the island listens to for each agent
     var events: [String] {
         switch agent {
         case .claude:
@@ -83,6 +90,22 @@ nonisolated struct AgentHookInstaller {
                 "PreToolUse", "PostToolUse", "PostToolUseFailure",
                 "PermissionRequest", "Stop",
             ]
+        case .gemini:
+            return [
+                "SessionStart", "SessionEnd", "BeforeAgent",
+                "BeforeTool", "AfterTool", "AfterAgent",
+                "Notification", "PreCompress",
+            ]
+        case .cursor:
+            return [
+                "sessionStart", "sessionEnd", "beforeSubmitPrompt",
+                "beforeShellExecution", "afterShellExecution",
+                "preToolUse", "postToolUse", "postToolUseFailure",
+                "afterAgentResponse", "stop",
+                "subagentStart", "subagentStop", "preCompact",
+            ]
+        case .custom:
+            return []
         }
     }
 
@@ -106,15 +129,17 @@ nonisolated struct AgentHookInstaller {
 
     /// Whether the agent has been used on this Mac, going by the folder its config file lives in
     var isAgentPresent: Bool {
-        FileManager.default.fileExists(atPath: settingsURL.deletingLastPathComponent().path)
+        guard agent.isInstallable else { return false }
+        return FileManager.default.fileExists(atPath: settingsURL.deletingLastPathComponent().path)
     }
 
     var isInstalled: Bool {
-        guard let settings = try? readSettings() else { return false }
+        guard agent.isInstallable, let settings = try? readSettings() else { return false }
         return containsOurHooks(settings)
     }
 
     func install() throws {
+        guard agent.isInstallable else { return }
         try copyHelper()
         let settings = try readSettings()
         let updated = self.settings(settings, withHooksFor: events)
@@ -124,12 +149,13 @@ nonisolated struct AgentHookInstaller {
     }
 
     func uninstall() throws {
+        guard agent.isInstallable else { return }
         let settings = try readSettings()
         if containsOurHooks(settings) {
             try writeSettings(self.settings(settings, withHooksFor: []))
         }
         // Another agent may still run the helper
-        let helperInUse = AgentKind.allCases.contains { $0 != agent && installer(for: $0).isInstalled }
+        let helperInUse = AgentKind.installableCases.contains { $0 != agent && installer(for: $0).isInstalled }
         if !helperInUse {
             try? FileManager.default.removeItem(at: helperURL)
         }
@@ -151,17 +177,21 @@ nonisolated struct AgentHookInstaller {
 
     /// Adds our hook to each of `events` and removes it from every other event, leaving other hooks alone
     func settings(_ settings: [String: Any], withHooksFor events: [String]) -> [String: Any] {
+        guard agent.isInstallable else { return settings }
         var hooks = hookTable(in: settings)
 
         for (event, value) in hooks {
-            guard let groups = value as? [[String: Any]] else { continue }
-            let kept = groups.compactMap { group -> [String: Any]? in
-                guard let handlers = group["hooks"] as? [[String: Any]] else { return group }
-                let others = handlers.filter { !Self.isOurs($0) }
-                if others.isEmpty && !handlers.isEmpty { return nil }
-                var group = group
-                group["hooks"] = others
-                return group
+            guard let entries = value as? [[String: Any]] else { continue }
+            let kept = entries.compactMap { entry -> [String: Any]? in
+                // Cursor uses flat handler dicts (`{"command": ...}`) directly inside the event array
+                if let handlers = entry["hooks"] as? [[String: Any]] {
+                    let others = handlers.filter { !Self.isOurs($0) }
+                    if others.isEmpty && !handlers.isEmpty { return nil }
+                    var group = entry
+                    group["hooks"] = others
+                    return group
+                }
+                return Self.isOurs(entry) ? nil : entry
             }
             hooks[event] = kept.isEmpty ? nil : kept
         }
@@ -169,16 +199,16 @@ nonisolated struct AgentHookInstaller {
         for event in events {
             // Leave an entry we can't make sense of as it is
             if let existing = hooks[event], !(existing is [[String: Any]]) { continue }
-            var groups = hooks[event] as? [[String: Any]] ?? []
-            groups.append(hookGroup(for: event))
-            hooks[event] = groups
+            var entries = hooks[event] as? [[String: Any]] ?? []
+            entries.append(hookEntry(for: event))
+            hooks[event] = entries
         }
 
         return self.settings(settings, replacingHookTableWith: hooks, addingOurs: !events.isEmpty)
     }
 
-    /// Our entry under an event
-    private func hookGroup(for event: String) -> [String: Any] {
+    /// Our entry under an event (matcher group for Claude/Codex/ZCode/Gemini, flat handler for Cursor)
+    private func hookEntry(for event: String) -> [String: Any] {
         let command = command(for: event)
         if Self.waitsForReply(agent: agent, event: event) {
             // In the foreground, so Claude Code reads the island's answer. It shows its own prompt meanwhile,
@@ -193,10 +223,18 @@ nonisolated struct AgentHookInstaller {
             // Without a matcher it runs for everything ("*" isn't a valid pattern to ZCode). They run it in the
             // foreground, which is fine: the helper returns in milliseconds and gives up after 3 seconds.
             return ["hooks": [["type": "command", "command": command, "timeout": 5]]]
+        case .gemini:
+            // Gemini CLI hook timeout is in milliseconds
+            return ["matcher": "*", "hooks": [["type": "command", "command": command, "name": "island4mac", "timeout": 5000]]]
+        case .cursor:
+            // Cursor expects flat handler objects under each event array
+            return ["command": command, "timeout": 5]
+        case .custom:
+            return ["command": command]
         }
     }
 
-    /// Event name → matcher groups. ZCode nests them under hooks.events, next to its hook options.
+    /// Event name → entries. ZCode nests them under hooks.events, next to its hook options.
     private func hookTable(in settings: [String: Any]) -> [String: Any] {
         let hooks = settings["hooks"] as? [String: Any] ?? [:]
         return agent == .zcode ? hooks["events"] as? [String: Any] ?? [:] : hooks
@@ -204,29 +242,43 @@ nonisolated struct AgentHookInstaller {
 
     private func settings(_ settings: [String: Any], replacingHookTableWith table: [String: Any], addingOurs: Bool) -> [String: Any] {
         var settings = settings
-        guard agent == .zcode else {
+        switch agent {
+        case .zcode:
+            var hooks = settings["hooks"] as? [String: Any] ?? [:]
+            hooks["events"] = table.isEmpty ? nil : table
+            if addingOurs {
+                // ZCode skips the hooks in its config file unless they're turned on
+                hooks["enabled"] = true
+            } else if table.isEmpty {
+                // Nothing left for the switch we turned on to run
+                hooks["enabled"] = nil
+            }
+            settings["hooks"] = hooks.isEmpty ? nil : hooks
+        case .cursor:
             settings["hooks"] = table.isEmpty ? nil : table
-            return settings
+            if addingOurs {
+                if settings["version"] == nil { settings["version"] = 1 }
+            } else if (settings["version"] as? Int) == 1, !Self.containsFlatHandlers(in: table) {
+                settings["version"] = nil
+            }
+        default:
+            settings["hooks"] = table.isEmpty ? nil : table
         }
-
-        var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        hooks["events"] = table.isEmpty ? nil : table
-        if addingOurs {
-            // ZCode skips the hooks in its config file unless they're turned on
-            hooks["enabled"] = true
-        } else if table.isEmpty {
-            // Nothing left for the switch we turned on to run
-            hooks["enabled"] = nil
-        }
-        settings["hooks"] = hooks.isEmpty ? nil : hooks
         return settings
     }
 
     private func containsOurHooks(_ settings: [String: Any]) -> Bool {
         hookTable(in: settings).values.contains { value in
-            (value as? [[String: Any]] ?? []).contains { group in
-                (group["hooks"] as? [[String: Any]] ?? []).contains(where: Self.isOurs)
+            (value as? [[String: Any]] ?? []).contains { entry in
+                if Self.isOurs(entry) { return true }
+                return (entry["hooks"] as? [[String: Any]] ?? []).contains(where: Self.isOurs)
             }
+        }
+    }
+
+    private static func containsFlatHandlers(in table: [String: Any]) -> Bool {
+        table.values.contains { value in
+            (value as? [[String: Any]] ?? []).contains { $0["hooks"] == nil && $0["command"] != nil }
         }
     }
 

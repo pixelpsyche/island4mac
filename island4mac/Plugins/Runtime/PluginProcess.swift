@@ -4,7 +4,7 @@ import Darwin
 /// One running plugin program, in a process group of its own so it and anything it starts can be ended together.
 /// Writing to it never blocks the caller: lines queue on a background queue and are dropped once too many wait,
 /// so a plugin that stops reading its input can't freeze the island. PluginClient decides when to start and stop
-final class PluginProcess: @unchecked Sendable {
+nonisolated final class PluginProcess: @unchecked Sendable {
     /// Also the process group id
     let pid: pid_t
 
@@ -59,7 +59,7 @@ final class PluginProcess: @unchecked Sendable {
         posix_spawn_file_actions_adddup2(&actions, stdin.read, 0)
         posix_spawn_file_actions_adddup2(&actions, stdout.write, 1)
         posix_spawn_file_actions_adddup2(&actions, stderr.write, 2)
-        posix_spawn_file_actions_addchdir_np(&actions, directory.path)
+        posix_spawn_file_actions_addchdir(&actions, directory.path)
 
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)

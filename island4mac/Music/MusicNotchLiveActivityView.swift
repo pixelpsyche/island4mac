@@ -44,10 +44,14 @@ struct MusicNotchLiveActivityView: View {
                 }
                 .accessibilityHidden(true)
         } else {
-            Image(systemName: "waveform")
+            let icon = Image(systemName: "waveform")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(musicStore.isPlaying ? .green : Color.white.opacity(0.35))
-                .symbolEffect(.bounce, options: .repeating, value: musicStore.isPlaying)
+            if musicStore.isPlaying {
+                icon.symbolEffect(.pulse, options: .repeating, isActive: true)
+            } else {
+                icon
+            }
         }
     }
 }

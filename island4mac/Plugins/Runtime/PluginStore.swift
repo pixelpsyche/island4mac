@@ -4,15 +4,17 @@ import Combine
 import Darwin
 import os
 
-/// The installed plugins and what each wants shown. A plugin runs (PluginClient) while its tab is one of
-/// your tabs; its compact content and popups take the slot beside the notch after agents (popups also ahead of
-/// now playing, PluginCompact after it)
+/// The installed plugins and what each wants shown. Bundled plugins with a registered `NativePluginDriver`
+/// run in-process inside `island4mac` with zero child-process overhead; external plugins in `plugins/` (and any
+/// bundled plugin without a native driver) run via `PluginClient`. Compact content and popups take the slot
+/// beside the notch after agents (popups also ahead of now playing, PluginCompact after it).
 @MainActor
 final class PluginStore: ObservableObject {
     static let shared = PluginStore(pluginsFolder: defaultFolder, dataFolder: defaultDataFolder, tabs: .shared, preferences: .shared,
                                     admin: .shared,
                                     bundledFolder: Bundle.main.resourceURL?.appendingPathComponent("Plugins", isDirectory: true),
-                                    bundledProgramFolder: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers", isDirectory: true))
+                                    bundledProgramFolder: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers", isDirectory: true),
+                                    nativeDrivers: NativePluginRegistry.defaultDrivers())
 
     /// What one plugin last asked to show
     struct Content: Equatable {
@@ -94,7 +96,13 @@ final class PluginStore: ObservableObject {
     let bundledProgramFolder: URL?
     private let logger = Logger(subsystem: Log.subsystem, category: "Plugin")
     private var clients: [String: PluginClient] = [:]
+    private var nativeClients: [String: InProcessPluginClient] = [:]
+    private var nativeDrivers: [String: NativePluginDriverFactory]
     private var tabsCancellable: AnyCancellable?
+    private var isDisplayAsleep = false
+    private var isSystemAsleep = false
+    private var isSessionInactive = false
+    private var isEnvironmentSuspended: Bool { isDisplayAsleep || isSystemAsleep || isSessionInactive }
     private var popupSerial = 0
     private var popupDismissal: DispatchWorkItem?
     /// How many of the islands show each plugin's tab right now (one per display with "all screens" on)
@@ -121,7 +129,7 @@ final class PluginStore: ObservableObject {
     /// When each one last exited with an error, to give up on one that keeps failing
     private var recentFailures: [String: [Date]] = [:]
     /// One left running with its tab hidden and nothing to say is stopped after this
-    var idleTimeout: TimeInterval = 30
+    var idleTimeout: TimeInterval = 15
     /// A timeline wakes one plugin at most this often
     static let minimumWakeInterval: TimeInterval = 10
     /// The time, for schedules; tests set it
@@ -134,17 +142,32 @@ final class PluginStore: ObservableObject {
 
     init(pluginsFolder: URL, dataFolder: URL, tabs: TabStore, preferences: PluginPreferencesStore = .shared,
          admin: AdminAccessStore = .shared, defaults: UserDefaults = .standard, bundledFolder: URL? = nil,
-         bundledProgramFolder: URL? = nil, restartDelay: TimeInterval = 1) {
+         bundledProgramFolder: URL? = nil, nativeDrivers: [String: NativePluginDriverFactory] = [:],
+         restartDelay: TimeInterval = 1) {
         self.defaults = defaults
         self.admin = admin
         self.bundledFolder = bundledFolder
         self.bundledProgramFolder = bundledProgramFolder
+        self.nativeDrivers = nativeDrivers
         self.pluginsFolder = pluginsFolder
         self.dataFolder = dataFolder
         self.tabs = tabs
         self.preferences = preferences
         self.restartDelay = restartDelay
         preferencesCancellable = preferences.changes.sink { [weak self] pluginID in self?.preferencesChanged(pluginID) }
+    }
+
+    /// Registers or replaces an in-process driver for a bundled plugin id (e.g. `agents`).
+    /// If that bundled plugin is currently installed and running, it switches immediately.
+    func registerNativeDriver(for pluginID: String, factory: @escaping NativePluginDriverFactory) {
+        nativeDrivers[pluginID] = factory
+        guard installed.contains(where: { $0.id == pluginID && $0.isBundled }) else { return }
+        stopClient(for: pluginID)
+        contents[pluginID] = nil
+        statuses[pluginID] = nil
+        schedules[pluginID] = nil
+        recentFailures[pluginID] = nil
+        syncClients()
     }
 
     func start() {
@@ -154,11 +177,30 @@ final class PluginStore: ObservableObject {
         // An install, an update or `island-plugin dev` restarts only the plugin it touched
         folderMonitor = PluginFolderMonitor(folder: pluginsFolder) { [weak self] in self?.refresh() }
         folderMonitor?.start()
-        // Timers don't run while the Mac sleeps and don't follow a clock change: catch up on both
+        // Timers don't run while the Mac sleeps and don't follow a clock change: catch up on both,
+        // and let in-process drivers pause polling / stop helpers while asleep or locked
         let workspace = NSWorkspace.shared.notificationCenter
         systemObservers = [
+            (workspace, workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setEnvironmentState(\.isDisplayAsleep, true) }
+            }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setEnvironmentState(\.isDisplayAsleep, false) }
+            }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setEnvironmentState(\.isSystemAsleep, true) }
+            }),
             (workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.runSchedules() }
+                MainActor.assumeIsolated {
+                    self?.setEnvironmentState(\.isSystemAsleep, false)
+                    self?.runSchedules()
+                }
+            }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setEnvironmentState(\.isSessionInactive, true) }
+            }),
+            (workspace, workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setEnvironmentState(\.isSessionInactive, false) }
             }),
             (NotificationCenter.default, NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.runSchedules() }
@@ -177,18 +219,23 @@ final class PluginStore: ObservableObject {
         folderMonitor?.stop()
         folderMonitor = nil
         stopScheduling()
+        nativeClients.values.forEach { $0.stop() }
+        nativeClients.removeAll()
         clients.values.forEach { $0.stop() }
         clients.removeAll()
         saveRunning()
     }
 
-    /// For quitting the app: asks every plugin to quit, waits up to `timeout` seconds in all, then kills what's
-    /// left with everything it started. Blocks, since nothing runs after the app quits
+    /// For quitting the app: stops native drivers synchronously, asks every external plugin to quit, waits up to
+    /// `timeout` seconds in all, then kills what's left with everything it started. Blocks, since nothing runs
+    /// after the app quits
     func stopForQuit(timeout: TimeInterval = 0.5) {
         tabsCancellable = nil
         folderMonitor?.stop()
         folderMonitor = nil
         stopScheduling()
+        nativeClients.values.forEach { $0.stop() }
+        nativeClients.removeAll()
         let processes = clients.values.compactMap(\.process)
         clients.values.forEach { $0.stopWithoutKilling() }
         clients.removeAll()
@@ -207,7 +254,11 @@ final class PluginStore: ObservableObject {
     /// Starts a plugin that stopped for good
     func restart(_ pluginID: String) {
         statuses[pluginID] = nil
-        if installed.first(where: { $0.id == pluginID })?.manifest.runsOnDemand == true {
+        if let plugin = installed.first(where: { $0.id == pluginID }), plugin.isBundled, nativeDrivers[pluginID] != nil {
+            stopClient(for: pluginID)
+            contents[pluginID] = nil
+            startNativeClient(plugin)
+        } else if installed.first(where: { $0.id == pluginID })?.manifest.runsOnDemand == true {
             recentFailures[pluginID] = nil
             clients[pluginID]?.stop()
             clients[pluginID] = nil
@@ -276,9 +327,9 @@ final class PluginStore: ObservableObject {
         // Restart the ones whose files changed; what they showed goes with them
         let newFingerprints = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Fingerprint(of: $0)) })
         // Asleep ones too (no client), so a new build of an on-demand plugin is started to show itself
-        for id in Set(clients.keys).union(statuses.keys) where restartAll || newFingerprints[id] != fingerprints[id] {
-            clients[id]?.stop()
-            clients[id] = nil
+        let knownIDs = Set(clients.keys).union(nativeClients.keys).union(statuses.keys)
+        for id in knownIDs where restartAll || newFingerprints[id] != fingerprints[id] {
+            stopClient(for: id)
             contents[id] = nil
             statuses[id] = nil
             schedules[id] = nil
@@ -308,6 +359,10 @@ final class PluginStore: ObservableObject {
 
     private func syncClients() {
         let wanted = wantedPluginIDs
+        for id in Array(nativeClients.keys) where !wanted.contains(id) {
+            nativeClients[id]?.stop()
+            nativeClients[id] = nil
+        }
         for (id, client) in clients where !wanted.contains(id) {
             client.stop()
             clients[id] = nil
@@ -317,12 +372,16 @@ final class PluginStore: ObservableObject {
             statuses[id] = nil
             schedules[id] = nil
         }
-        for plugin in installed where wanted.contains(plugin.id) && clients[plugin.id] == nil {
+        for plugin in installed where wanted.contains(plugin.id) && clients[plugin.id] == nil && nativeClients[plugin.id] == nil {
             guard !preferences.needsSetup(plugin.manifest) else {
                 statuses[plugin.id] = .needsSetup
                 continue
             }
             if statuses[plugin.id] == .needsSetup { statuses[plugin.id] = nil }
+            if plugin.isBundled, nativeDrivers[plugin.id] != nil {
+                startNativeClient(plugin)
+                continue
+            }
             if plugin.manifest.runsOnDemand {
                 // Asleep until needed. The first time, what it last showed comes back from its data folder (a plugin
                 // that ran before the app last quit), or else it runs once to say what to show
@@ -339,6 +398,58 @@ final class PluginStore: ObservableObject {
         }
         saveRunning()
         runSchedules()
+    }
+
+    private func startNativeClient(_ plugin: Installed) {
+        guard let factory = nativeDrivers[plugin.id] else { return }
+        let driver = factory()
+        let client = InProcessPluginClient(manifest: plugin.manifest, dataFolder: dataFolder(for: plugin.id), driver: driver)
+        client.onMessage = { [weak self] message in self?.apply(message, from: plugin.id) }
+        client.onLaunch = { [weak self] in
+            guard let self else { return }
+            self.contents[plugin.id] = nil
+            self.statuses[plugin.id] = .running
+        }
+        nativeClients[plugin.id] = client
+        let initialPreferences = plugin.manifest.preferences?.isEmpty == false
+            ? preferences.values(for: plugin.manifest)
+            : [:]
+        client.start(
+            initialPreferences: initialPreferences,
+            isVisible: (visibleCounts[plugin.id] ?? 0) > 0,
+            startSuspended: isEnvironmentSuspended
+        )
+    }
+
+    private func stopClient(for pluginID: String) {
+        nativeClients[pluginID]?.stop()
+        nativeClients[pluginID] = nil
+        clients[pluginID]?.stop()
+        clients[pluginID] = nil
+    }
+
+    private func deliver(_ event: PluginEvent, to pluginID: String) {
+        if let native = nativeClients[pluginID] {
+            native.send(event)
+        } else {
+            clients[pluginID]?.send(event)
+        }
+    }
+
+    private func isRunningInMemoryOrProcess(_ pluginID: String) -> Bool {
+        nativeClients[pluginID]?.isRunning == true || clients[pluginID]?.process != nil
+    }
+
+    private func setEnvironmentState(_ keyPath: ReferenceWritableKeyPath<PluginStore, Bool>, _ value: Bool) {
+        let wasSuspended = isEnvironmentSuspended
+        self[keyPath: keyPath] = value
+        let nowSuspended = isEnvironmentSuspended
+        guard wasSuspended != nowSuspended else { return }
+        if nowSuspended {
+            nativeClients.values.forEach { $0.suspend() }
+        } else {
+            nativeClients.values.forEach { $0.resume() }
+        }
     }
 
     @discardableResult
@@ -580,13 +691,12 @@ final class PluginStore: ObservableObject {
         guard let plugin = installed.first(where: { $0.id == pluginID }) else { return }
         let wanted = isWanted(pluginID)
         if preferences.needsSetup(plugin.manifest) {
-            clients[pluginID]?.stop()
-            clients[pluginID] = nil
+            stopClient(for: pluginID)
             contents[pluginID] = nil
             statuses[pluginID] = wanted ? .needsSetup : nil
             saveRunning()
-        } else if let client = clients[pluginID], client.process != nil {
-            client.send(.preferences(preferences.values(for: plugin.manifest)))
+        } else if isRunningInMemoryOrProcess(pluginID) {
+            deliver(.preferences(preferences.values(for: plugin.manifest)), to: pluginID)
         } else if plugin.manifest.runsOnDemand && statuses[pluginID] == .sleeping {
             wake(pluginID, reason: "preferences")
         } else {
@@ -601,7 +711,7 @@ final class PluginStore: ObservableObject {
         let count = visibleCounts[pluginID, default: 0] + 1
         visibleCounts[pluginID] = count
         guard count == 1 else { return }
-        if clients[pluginID]?.process == nil, statuses[pluginID] == .sleeping {
+        if !isRunningInMemoryOrProcess(pluginID), statuses[pluginID] == .sleeping {
             // Woken to show its tab; it learns it's visible as it starts
             wake(pluginID, reason: "visible")
         } else {
@@ -618,10 +728,10 @@ final class PluginStore: ObservableObject {
 
     /// A tap or a submitted text; one that runs on demand is woken for it
     func send(_ event: PluginEvent, to pluginID: String) {
-        if clients[pluginID]?.process == nil, statuses[pluginID] == .sleeping {
+        if !isRunningInMemoryOrProcess(pluginID), statuses[pluginID] == .sleeping {
             wake(pluginID, reason: "action", with: event)
         } else {
-            clients[pluginID]?.send(event)
+            deliver(event, to: pluginID)
             // A tap is activity too: an on-demand plugin isn't idle
             if idleTimeouts[pluginID] != nil { armIdleTimeout(pluginID) }
         }
@@ -681,15 +791,15 @@ final class PluginStore: ObservableObject {
     private func runAsAdministrator(_ request: PluginSudoRequest, from pluginID: String) {
         guard let plugin = installed.first(where: { $0.id == pluginID }) else { return }
         if !plugin.manifest.needsAdmin {
-            clients[pluginID]?.send(.sudo(id: request.id, status: -1, output: "",
-                                          error: "the plugin's plugin.json doesn't declare \"needs\": [\"admin\"]"))
+            deliver(.sudo(id: request.id, status: -1, output: "",
+                          error: "the plugin's plugin.json doesn't declare \"needs\": [\"admin\"]"), to: pluginID)
             return
         }
         // An answer is activity too: an on-demand plugin waits for it
         if idleTimeouts[pluginID] != nil { armIdleTimeout(pluginID) }
         Task { @MainActor in
             let result = await admin.run(request.command, input: request.input, timeout: request.duration, for: pluginID)
-            clients[pluginID]?.send(.sudo(id: request.id, status: result.status, output: result.output, error: result.error))
+            deliver(.sudo(id: request.id, status: result.status, output: result.output, error: result.error), to: pluginID)
         }
     }
 

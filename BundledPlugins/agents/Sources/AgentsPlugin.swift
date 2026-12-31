@@ -2,16 +2,16 @@ import Foundation
 import Combine
 import IslandKit
 
-/// Claude Code, Codex and ZCode in the island, as a plugin that ships inside the app. Its logic is the shared
-/// Core/ (the hook socket, the installers, the sessions, answering a waiting hook); what it shows goes
-/// through the plugin protocol only, with the island's own rows, fields and buttons
+/// Claude Code, Codex, ZCode, Gemini CLI, Cursor and custom agents in the island, as a plugin that ships
+/// inside the app. Its logic lives in the shared Core/ (wired through `AgentsCoreService` so it can run
+/// standalone or directly in-process); what it shows goes through the plugin protocol only.
 @main
 struct AgentsPlugin: IslandPlugin {
     static let id = "agents"
     static let name = "Agents"
     static let symbol = "terminal"
-    static let version = "1.1.0"
-    static let description: String? = "Claude Code, Codex and ZCode sessions; answer their questions in the island"
+    static let version = "1.2.0"
+    static let description: String? = "Claude Code, Codex, ZCode, Gemini CLI, Cursor and custom agents; answer their questions in the island"
     /// The hooks must be answered whether or not the Agents tab is one of yours
     static let background = true
     /// An agent at work shows beside the notch even while music plays
@@ -32,7 +32,20 @@ struct AgentsPlugin: IslandPlugin {
     private var store: AgentSessionStore { AgentSessionStore.shared }
 
     func onStart() {
-        AgentsService.shared.start(soundsOn: { sounds }, opensIsland: { openIsland })
+        AgentsCoreService.shared.start(
+            soundsOn: { sounds },
+            onPrompt: { prompt in
+                Island.popup(
+                    prompt.isQuestion ? "\(prompt.agentShortName) is asking you" : "\(prompt.agentShortName) needs permission",
+                    symbol: prompt.isQuestion ? "questionmark.bubble.fill" : "hand.raised.fill",
+                    seconds: 4
+                )
+                if openIsland { Island.open(hold: true) }
+            },
+            onStateChange: { Island.refresh() },
+            onAllPromptsSettled: { Island.close() },
+            onError: { error in Island.log("The agent hook socket couldn't be opened: \(error)") }
+        )
     }
 
     /// Ticks the elapsed time of a running turn every second while the tab shows and every minute beside the
@@ -62,7 +75,7 @@ struct AgentsPlugin: IslandPlugin {
             ConnectView(note: $note)
         } else {
             for session in store.sessions {
-                Row("\(session.projectName) · \(session.displayTitle ?? session.agent.displayName)",
+                Row("\(session.projectName) · \(session.displayTitle ?? session.agentDisplayName)",
                     subtitle: AgentLook.subtitle(for: session),
                     symbol: AgentLook.symbol(for: session),
                     state: AgentLook.state(of: session),
@@ -84,13 +97,11 @@ struct AgentsPlugin: IslandPlugin {
         }
     }
 
-    /// Beside the notch: the project, how many more sessions are busy, and the turn's progress (or what the
-    /// agent is waiting on you for)
+    /// Beside the notch: project, multi-agent count (+N), active tool or waiting prompt, and progress/duration
     private func compactText(for session: AgentSession) -> String {
         let others = store.activeSessionCount - (session.isActive ? 1 : 0)
         let project = others > 0 ? "\(session.projectName) +\(others)" : session.projectName
-        let progress = session.status == .needsPermission ? session.statusText : session.progressText(at: Island.now) ?? session.statusText
-        return "\(project) · \(progress)"
+        return "\(project) · \(session.compactStatusText(at: Island.now))"
     }
 }
 
@@ -136,7 +147,7 @@ enum AgentLook {
         let time = session.isActive
             ? session.elapsed(at: now).map(AgentSession.formatDuration) ?? AgentSession.formatAge(now.timeIntervalSince(session.updatedAt))
             : AgentSession.formatAge(now.timeIntervalSince(session.updatedAt))
-        return "\(session.agent.shortName) · \(time)"
+        return "\(session.agentShortName) · \(time)"
     }
 }
 
@@ -157,14 +168,14 @@ struct PromptView: IslandComponent {
         let waiting = AgentSession.formatAge(Island.now.timeIntervalSince(prompt.askedAt))
         switch prompt.kind {
         case .permission(let permission):
-            Row("\(project) · \(prompt.agent.shortName) needs permission\(queue)", subtitle: session?.displayTitle,
+            Row("\(project) · \(prompt.agentShortName) needs permission\(queue)", subtitle: session?.displayTitle,
                 symbol: "hand.raised.fill", state: .attention, detail: waiting)
             Row(permission.summary, subtitle: permission.detail.flatMap { $0 == permission.summary ? nil : $0 }, symbol: "terminal")
             if prompt.canAnswer {
                 if let always = permission.alwaysAllowDescription {
                     Row("Always allow adds \(always)", symbol: "info.circle")
                 }
-                TextField("Or tell Claude what to do instead, then Return", id: "note-\(prompt.id)") { note in
+                TextField("Or tell \(prompt.agentShortName) what to do instead, then Return", id: "note-\(prompt.id)") { note in
                     if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { store.deny(prompt.id, note: note) }
                 }
                 Button("Deny", symbol: "xmark") { store.deny(prompt.id) }
@@ -176,7 +187,7 @@ struct PromptView: IslandComponent {
                 terminalOnly
             }
         case .question(let questions):
-            Row("\(project) · \(prompt.agent.shortName) is asking you\(queue)", subtitle: session?.displayTitle,
+            Row("\(project) · \(prompt.agentShortName) is asking you\(queue)", subtitle: session?.displayTitle,
                 symbol: "questionmark.bubble.fill", state: .attention, detail: waiting)
             if prompt.canAnswer, let item = questions[safe: questionIndex.wrappedValue[prompt.id.uuidString] ?? 0] {
                 QuestionView(prompt: prompt, questions: questions, item: item, picked: picked, questionIndex: questionIndex)
@@ -247,7 +258,7 @@ struct QuestionView: IslandComponent {
         }
     }
 
-    /// The next question, or the answers to Claude once each has one
+    /// The next question, or the answers to the agent once each has one
     private func advance() {
         guard !chosen.isEmpty else { return }
         if !isLast {
@@ -292,6 +303,12 @@ struct AgentConnectionRows: IslandComponent {
 
     var body: some IslandContent {
         let installers = AgentHookInstaller.all.filter(\.isAgentPresent)
+        let disconnected = installers.filter { !$0.isInstalled }
+        if disconnected.count >= 2 {
+            Button("Connect all detected (\(disconnected.count))", symbol: "plus.circle.fill") {
+                connectAll(disconnected)
+            }
+        }
         for installer in installers {
             Row(installer.agent.displayName, subtitle: installer.isInstalled ? "Connected" : "Adds hooks to its config file (backed up first)",
                 symbol: installer.isInstalled ? "checkmark.circle.fill" : "circle",
@@ -306,6 +323,27 @@ struct AgentConnectionRows: IslandComponent {
         }
     }
 
+    private func connectAll(_ installers: [AgentHookInstaller]) {
+        var errors: [String] = []
+        var connectedCodex = false
+        for installer in installers {
+            do {
+                try installer.install()
+                if installer.agent == .codex { connectedCodex = true }
+            } catch {
+                errors.append("\(installer.agent.displayName): \(error.localizedDescription)")
+            }
+        }
+        if !errors.isEmpty {
+            note.wrappedValue = ConnectionNote(text: errors.joined(separator: "; "), isError: true)
+        } else if connectedCodex {
+            note.wrappedValue = ConnectionNote(text: "In Codex, run /hooks and trust the new hooks", isError: false)
+        } else {
+            note.wrappedValue = nil
+        }
+        Island.refresh()
+    }
+
     private func change(_ installer: AgentHookInstaller, connect: Bool) {
         do {
             if connect { try installer.install() } else { try installer.uninstall() }
@@ -316,52 +354,6 @@ struct AgentConnectionRows: IslandComponent {
             note.wrappedValue = ConnectionNote(text: error.localizedDescription, isError: true)
         }
         Island.refresh()
-    }
-}
-
-/// The hook socket and the session store: the Core folder wired up in this process
-@MainActor
-final class AgentsService {
-    static let shared = AgentsService()
-
-    private var server: AgentHookServer?
-    private var changes: AnyCancellable?
-    private var promptsAnswered: AnyCancellable?
-
-    func start(soundsOn: @escaping () -> Bool, opensIsland: @escaping () -> Bool) {
-        let store = AgentSessionStore.shared
-        // ISLAND_AGENTS_SOCKET: a socket of its own, for tests, which then leave the agents' config files alone
-        let socketOverride = ProcessInfo.processInfo.environment["ISLAND_AGENTS_SOCKET"].map { URL(fileURLWithPath: $0) }
-        if socketOverride == nil { AgentHookInstaller.all.forEach { $0.refreshIfInstalled() } }
-        server = AgentHookServer(socketURL: socketOverride ?? AgentHookInstaller.standard(.claude).socketURL) { event, reply in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { AgentSessionStore.shared.apply(event, reply: reply) }
-            }
-        }
-        do {
-            try server?.start()
-        } catch {
-            Island.log("The agent hook socket couldn't be opened: \(error)")
-        }
-        store.onStatusChange = { session, previous in
-            if soundsOn() { AgentAlertSound.play(for: session, previous: previous) }
-        }
-        // Claude is waiting on you: say so beside the notch and open the island on Agents, held open until it's
-        // answered (here or in the terminal)
-        store.onPrompt = { prompt in
-            Island.popup(prompt.isQuestion ? "\(prompt.agent.shortName) is asking you" : "\(prompt.agent.shortName) needs permission",
-                         symbol: prompt.isQuestion ? "questionmark.bubble.fill" : "hand.raised.fill", seconds: 4)
-            if opensIsland() { Island.open(hold: true) }
-        }
-        store.startPruning()
-        // The store changed: show it (rendered on the next turn, after the change landed)
-        changes = store.objectWillChange.sink { _ in Island.refresh() }
-        // Every question answered: close the island a question opened
-        promptsAnswered = store.$pendingPrompts
-            .map(\.isEmpty)
-            .removeDuplicates()
-            .dropFirst()
-            .sink { noneLeft in if noneLeft { Island.close() } }
     }
 }
 

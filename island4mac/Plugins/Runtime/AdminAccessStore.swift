@@ -35,7 +35,7 @@ final class AdminAccessStore: ObservableObject {
     var runner: Runner = AdminAccessStore.sudo
     private let logger = Logger(subsystem: Log.subsystem, category: "AdminAccess")
 
-    init(defaults: UserDefaults, secrets: SecretStorage, service: String = "\(Bundle.main.bundleIdentifier ?? "com.nyaaorick.island4mac").admin") {
+    init(defaults: UserDefaults, secrets: SecretStorage, service: String = "\(Bundle.main.bundleIdentifier ?? "com.pixelpsyche.island4mac").admin") {
         self.defaults = defaults
         self.secrets = secrets
         self.service = service

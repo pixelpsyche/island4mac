@@ -116,13 +116,13 @@ final class PluginClient {
                 environment: environment,
                 // A line can span chunks, so keep them in order (Task hops don't guarantee that)
                 onOutput: { [weak self] chunk in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(chunk) } }
+                    DispatchQueue.main.async { [weak self] in self?.consume(chunk) }
                 },
                 onError: { [weak self] chunk in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.consumeErrors(chunk) } }
+                    DispatchQueue.main.async { [weak self] in self?.consumeErrors(chunk) }
                 },
                 onExit: { [weak self] status in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.didExit(status: status) } }
+                    DispatchQueue.main.async { [weak self] in self?.didExit(status: status) }
                 }
             )
         } catch {

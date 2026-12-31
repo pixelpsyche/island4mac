@@ -38,8 +38,8 @@ struct PluginManifest: Decodable, Equatable, Identifiable {
     var needsAdmin: Bool { needs?.contains("admin") == true }
 
     /// The newest PluginMessage version this app understands. What each version added: spec/docs/04-plugin-protocol.md
-    static let supportedProtocol = 8
-    static let fileName = "plugin.json"
+    nonisolated static let supportedProtocol = 8
+    nonisolated static let fileName = "plugin.json"
 
     enum LoadError: Error, Equatable, CustomStringConvertible {
         case invalidID(String)

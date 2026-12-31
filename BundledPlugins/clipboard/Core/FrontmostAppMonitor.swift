@@ -17,4 +17,9 @@ final class FrontmostAppMonitor {
                 MainActor.assumeIsolated { self?.previousApp = app }
             }
     }
+
+    func stop() {
+        observer = nil
+        previousApp = nil
+    }
 }

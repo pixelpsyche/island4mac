@@ -19,6 +19,7 @@ final class NowPlayingClient: ObservableObject {
 
     private var helper: Process?
     private var helperInput: Pipe?
+    private var helperOutput: Pipe?
     private var outputBuffer = Data()
     private var isRunning = false
     private var recentCrashes: [Date] = []
@@ -57,11 +58,16 @@ final class NowPlayingClient: ObservableObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        recentCrashes.removeAll()
         launchHelper()
     }
 
     func stop() {
         isRunning = false
+        recentCrashes.removeAll()
+        helperOutput?.fileHandleForReading.readabilityHandler = nil
+        helperOutput = nil
+        outputBuffer.removeAll()
         helper?.terminationHandler = nil
         helper?.terminate()
         helper = nil
@@ -97,15 +103,17 @@ final class NowPlayingClient: ObservableObject {
                 return
             }
             // A line can span chunks, so keep them in order (Task hops don't guarantee that).
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.consume(chunk) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.consume(chunk)
             }
         }
         process.terminationHandler = { [weak self] process in
             output.fileHandleForReading.readabilityHandler = nil
             let status = process.terminationStatus
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.helperDidExit(status: status) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.helperDidExit(status: status)
             }
         }
 
@@ -113,12 +121,16 @@ final class NowPlayingClient: ObservableObject {
             try process.run()
             helper = process
             helperInput = input
+            helperOutput = output
         } catch {
+            output.fileHandleForReading.readabilityHandler = nil
             logger.error("Failed to launch now-playing helper: \(error.localizedDescription)")
         }
     }
 
     private func helperDidExit(status: Int32) {
+        helperOutput?.fileHandleForReading.readabilityHandler = nil
+        helperOutput = nil
         helper = nil
         helperInput = nil
         guard isRunning else { return }
@@ -152,14 +164,16 @@ final class NowPlayingClient: ObservableObject {
         outputBuffer = Data(outputBuffer[outputBuffer.index(after: lastNewline)...])
 
         guard let line = complete.split(separator: UInt8(ascii: "\n")).last else { return }
-        do {
-            let payload = try JSONDecoder().decode(Payload.self, from: Data(line))
-            let newState = payload.state
-            if newState != currentState {
-                currentState = newState
+        autoreleasepool {
+            do {
+                let payload = try JSONDecoder().decode(Payload.self, from: Data(line))
+                let newState = payload.state
+                if newState != currentState {
+                    currentState = newState
+                }
+            } catch {
+                logger.error("Unreadable now-playing payload: \(error.localizedDescription)")
             }
-        } catch {
-            logger.error("Unreadable now-playing payload: \(error.localizedDescription)")
         }
     }
 

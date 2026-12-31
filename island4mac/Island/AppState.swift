@@ -12,6 +12,8 @@ final class AppState: ObservableObject {
     private let tracksDrags: Bool
 
     @Published var isIslandVisible: Bool = true
+    /// Updated by IslandWindow whenever its panel is ordered front/out so hidden panels unmount active SwiftUI subtrees
+    @Published var isPanelOnScreen: Bool = false
     @Published var visibilityReason: IslandVisibilityReason = .none
     @Published var interactionState: IslandInteractionState = .idle
     @Published var islandMode: IslandMode = .compact {

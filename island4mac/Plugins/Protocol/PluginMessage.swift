@@ -100,6 +100,26 @@ enum PluginMessage: Equatable {
 
     static func cut(_ text: String) -> String { String(text.prefix(maxTextLength)) }
     static func cut(_ text: String?) -> String? { text.map(cut) }
+
+    /// Applies the exact same bounds and defaults enforced by `decode(_:)`, for in-process native drivers
+    var trimmed: PluginMessage {
+        switch self {
+        case .compact(let compact): return .compact(compact.trimmed)
+        case .list(let rows): return .list(Array(rows.prefix(Self.maxItems)).map(\.trimmed))
+        case .cards(let cards): return .cards(Array(cards.prefix(Self.maxItems)).map(\.trimmed))
+        case .media(var media):
+            media = media.trimmed
+            if media.at == nil { media.at = Date().timeIntervalSince1970 }
+            return .media(media)
+        case .lyrics(let lines): return .lyrics(Array(lines.prefix(PluginLyricLine.maxCount)).map(\.trimmed))
+        case .buttons(let buttons): return .buttons(Array(buttons.prefix(Self.maxItems)).map(\.trimmed))
+        case .input(let input): return .input(input.trimmed)
+        case .popup(let popup): return .popup(popup.trimmed)
+        case .status(let notice): return .status(notice.map { PluginNotice(state: $0.state, text: Self.cut($0.text)) })
+        case .sudo(let request): return .sudo(request.trimmed)
+        case .open, .close, .clear, .timeline, .done: return self
+        }
+    }
 }
 
 /// Shown beside the notch while the island is collapsed

@@ -9,7 +9,7 @@ import AppKit
 /// lookups in here: artwork is a file, an app icon or a URL (PluginImage), and the settings are handed in
 @MainActor
 final class MusicStore: ObservableObject {
-    struct Settings: Equatable {
+    nonisolated struct Settings: Equatable {
         /// "auto", "lrclib" or "netease"
         var lyricsSource = "auto"
     }
@@ -25,6 +25,8 @@ final class MusicStore: ObservableObject {
     private var stateChanges: AnyCancellable?
     private var lyricsTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
+    private var isStarted = false
+    private var isSuspended = false
 
     init(artworkFolder: URL, settings: Settings = Settings()) {
         self.artworkFolder = artworkFolder
@@ -35,16 +37,41 @@ final class MusicStore: ObservableObject {
 
     func connect(to client: NowPlayingClient) {
         self.client = client
+        isStarted = true
         stateChanges = client.$currentState
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 MainActor.assumeIsolated { self?.update(from: state) }
             }
-        client.start()
+        if !isSuspended {
+            client.start()
+        }
+    }
+
+    /// Stops the MediaRemote helper cleanly while the Mac or display sleeps.
+    func suspend() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        lyricsTask?.cancel()
+        artworkTask?.cancel()
+        client?.stop()
+    }
+
+    /// Restarts the MediaRemote helper after sleep if still connected.
+    func resume() {
+        guard isSuspended else { return }
+        isSuspended = false
+        guard isStarted else { return }
+        client?.start()
     }
 
     func stop() {
+        isStarted = false
+        isSuspended = false
+        stateChanges = nil
         client?.stop()
+        client = nil
+        clear()
     }
 
     // MARK: - Playback control (PluginEvent.control and .seek)
@@ -112,11 +139,21 @@ final class MusicStore: ObservableObject {
     }
 
     private func clear() {
-        guard media != nil else { return }
         lyricsTask?.cancel()
+        lyricsTask = nil
         artworkTask?.cancel()
-        media = nil
-        lyrics = []
+        artworkTask = nil
+        LyricsClient.shared.clearCache()
+        clearArtworkFiles()
+        if media != nil { media = nil }
+        if !lyrics.isEmpty { lyrics = [] }
+    }
+
+    private func clearArtworkFiles() {
+        let fileManager = FileManager.default
+        for name in (try? fileManager.contentsOfDirectory(atPath: artworkFolder.path)) ?? [] {
+            try? fileManager.removeItem(at: artworkFolder.appendingPathComponent(name))
+        }
     }
 
     // MARK: - Artwork

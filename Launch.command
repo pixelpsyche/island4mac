@@ -1,83 +1,49 @@
 #!/usr/bin/env swift
-// Double-click to build the dev app (Debug: "island4mac Dev") and launch it. Written in Swift so the repo stays
-// Swift-only.
+// Double-click or run from Terminal to build the dev app ("island4mac Dev", ad-hoc signed,
+// zero Xcode required) via scripts/build-release.sh --dev and launch it.
 import AppKit
 
 let root = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-let derivedData = root.appendingPathComponent("build").path
-let appPath = "\(derivedData)/Build/Products/Debug/island4mac.app"
-
-var environment = ProcessInfo.processInfo.environment
+let buildScript = root.appendingPathComponent("scripts/build-release.sh")
+let devOut = root.appendingPathComponent("build/Dev")
+let appPath = devOut.appendingPathComponent("island4mac.app").path
 
 @discardableResult
-func run(_ tool: String, _ args: [String], quiet: Bool = false) -> Int32 {
+func run(_ tool: String, _ arguments: [String]) -> Int32 {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: tool)
-    process.arguments = args
+    process.arguments = arguments
     process.currentDirectoryURL = root
-    process.environment = environment
-    if quiet {
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-    }
     do { try process.run() } catch { return 127 }
     process.waitUntilExit()
     return process.terminationStatus
 }
 
 func fail(_ message: String) -> Never {
-    print("\n\(message)")
-    print("Press Return to close.")
-    _ = readLine()
+    fputs("\nerror: \(message)\n", stderr)
+    if isatty(STDIN_FILENO) != 0 {
+        fputs("Press Return to close.\n", stderr)
+        _ = readLine()
+    }
     exit(1)
 }
 
-// The only requirement is Xcode itself. If xcode-select points at the Command Line Tools
-// (or nowhere), use an installed Xcode directly instead of asking the user to switch it.
-if run("/usr/bin/xcodebuild", ["-version"], quiet: true) != 0 {
-    let apps = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []
-    let developerDirs = apps.filter { $0.hasPrefix("Xcode") && $0.hasSuffix(".app") }.sorted().reversed()
-        .map { "/Applications/\($0)/Contents/Developer" }
-    guard let dir = developerDirs.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-        fail("Xcode is required to build the app. Install it from the App Store, open it once, then run this again.")
-    }
-    environment["DEVELOPER_DIR"] = dir
-    if run("/usr/bin/xcodebuild", ["-version"], quiet: true) != 0 {
-        fail("Xcode is installed but not ready. Open it once and accept the license, then run this again.")
-    }
+print("Building island4mac Dev (pure Swift CLT)...")
+let build = run("/bin/bash", [buildScript.path, "--dev", "--out", devOut.path])
+guard build == 0 else {
+    fail("Build failed (scripts/build-release.sh exit \(build)). Check the output above.")
 }
 
-#if arch(arm64)
-let arch = "arm64"
-#else
-let arch = "x86_64"
-#endif
-
-// The project signs with the maintainer's team, whose certificate other machines don't have.
-// Sign ad hoc instead: no certificate needed, and the app is not sandboxed. macOS may ask for
-// Accessibility and Automation again after a rebuild because the ad-hoc signature changes.
-print("Building island4mac...")
-let build = run("/usr/bin/xcodebuild", [
-    "-project", "island4mac.xcodeproj",
-    "-scheme", "island4mac",
-    "-configuration", "Debug",
-    "-destination", "platform=macOS,arch=\(arch)",
-    "-derivedDataPath", derivedData,
-    "-quiet",
-    "CODE_SIGN_STYLE=Manual",
-    "CODE_SIGN_IDENTITY=-",
-    "DEVELOPMENT_TEAM=",
-    "build",
-])
-guard build == 0 else { fail("Build failed (xcodebuild exit \(build)). Check the output above.") }
-
-// Quit a running dev build so the fresh one is what shows up. Only the dev app: the installed release is a separate
-// app (com.nyaaorick.island4mac), which a dev build quits while it runs and reopens when it quits.
-let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.nyaaorick.island4mac.dev")
+// Quit any running dev build so the freshly built copy launches cleanly.
+let devBundleIDs = ["com.pixelpsyche.island4mac.dev", "com.nyaaorick.island4mac.dev"]
+let running = devBundleIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
 running.forEach { $0.forceTerminate() }
 let deadline = Date().addingTimeInterval(5)
 while running.contains(where: { !$0.isTerminated }), Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 }
-guard run("/usr/bin/open", [appPath]) == 0 else { fail("Could not open \(appPath).") }
-print("Launched.")
+
+guard run("/usr/bin/open", [appPath]) == 0 else {
+    fail("Could not open \(appPath).")
+}
+print("Launched island4mac Dev.")

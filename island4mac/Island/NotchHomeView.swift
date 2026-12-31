@@ -47,12 +47,24 @@ struct NotchHomeView: View {
     }
 
     var body: some View {
-        island
-            // Fixed-size canvas: the island hangs from its top center and the panel crops it,
-            // so resizing the panel never moves or re-lays out the island
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .background(SwipeMonitor { handleSwipe($0) })
+        // Unmount the entire active hierarchy (including SwipeMonitor NSEvent monitors, live-activity timers,
+        // and any expanded tab views) while the panel is hidden or covered by full-screen video.
+        if appState.isPanelOnScreen {
+            island
+                // Fixed-size canvas: the island hangs from its top center and the panel crops it,
+                // so resizing the panel never moves or re-lays out the island
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+                .background(SwipeMonitor { handleSwipe($0) })
+                .onDisappear {
+                    hoverTask?.cancel()
+                    hoverTask = nil
+                }
+        } else {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+        }
     }
 
     /// A two-finger swipe down opens the island, one up closes it
@@ -114,12 +126,12 @@ struct NotchHomeView: View {
         .compositingGroup()
         // Liquid Glass under the Glass theme: the island's body, without the top flares, which stay black.
         // Outside the compositing group, which would render it offscreen where it can't sample the screen.
-        // Only while open: the collapsed island is all camera housing and stays as black as the notch
+        // Mounted only while expanded so NSGlassEffectView doesn't hold a WindowServer backdrop surface at idle
         .background(alignment: .top) {
-            if appState.islandTheme == .glass {
+            if appState.islandTheme == .glass && isExpanded {
                 IslandGlass(cornerRadius: bottomCornerRadius)
                     .frame(width: max(0, islandSize.width - 2 * topCornerRadius), height: islandSize.height)
-                    .opacity(isExpanded ? 1 : 0)
+                    .transition(.opacity)
                     .allowsHitTesting(false)
             }
         }

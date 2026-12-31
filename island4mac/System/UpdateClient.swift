@@ -2,9 +2,9 @@ import Foundation
 import Security
 
 /// Updates the app from its GitHub releases: finds the latest, downloads its DMG and puts the app in it in place of
-/// this one. Only an app whose code signature satisfies this app's designated requirement is installed, so the same
-/// bundle id signed with the same certificate (the self-signed "island4mac Release"). That is also what keeps macOS
-/// permissions across updates. Releases are made by Release.command (spec/docs/06-dev-builds-and-releases.md)
+/// this one. Only an app whose code signature satisfies this app's designated requirement is installed (matching
+/// bundle identifier and signing identity, e.g. Developer ID Application: Pixel Psyche LLC), which also preserves
+/// macOS permissions across updates. Releases are made by Release.command (spec/docs/06-dev-builds-and-releases.md)
 struct UpdateClient {
     static let latestReleaseURL = URL(string: "https://api.github.com/repos/pixelpsyche/island4mac/releases/latest")!
 

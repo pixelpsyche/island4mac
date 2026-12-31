@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import SwiftUI
 import Combine
 
@@ -71,6 +72,8 @@ final class IslandController: NSObject {
     private var islands: [IslandWindow] { [mainIsland] + otherIslands.values }
 
     private var islandSyncScheduled = false
+    private var idlePurgeWorkItem: DispatchWorkItem?
+    private static let idlePurgeDelay: TimeInterval = 5.0
     private var lastMouseCheckTime: Date = .distantPast
     /// Now playing (only counts as stopped after being paused for over 1 second)
     private var musicIsPlaying = false
@@ -128,6 +131,37 @@ final class IslandController: NSObject {
         guard NSApp.isActive, let app = previousApp, !app.isTerminated else { return }
         if let key = NSApp.keyWindow, key !== panel { return }
         app.activate(options: [])
+    }
+
+    func cancelIdlePurge() {
+        idlePurgeWorkItem?.cancel()
+        idlePurgeWorkItem = nil
+    }
+
+    /// When every island is collapsed and stays idle for ~5 seconds, release thumbnail/URL/artwork caches
+    /// and ask malloc to return dirty pages to macOS.
+    func scheduleIdlePurgeIfNeeded() {
+        cancelIdlePurge()
+        guard islands.allSatisfy({ $0.appState.islandMode == .compact }) else { return }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.idlePurgeWorkItem = nil
+            guard self.islands.allSatisfy({ $0.appState.islandMode == .compact }) else { return }
+            Self.performIdleMemoryPurge()
+        }
+        idlePurgeWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idlePurgeDelay, execute: workItem)
+    }
+
+    private static func performIdleMemoryPurge() {
+        autoreleasepool {
+            NowPlayingStore.shared.evictArtworkIfIdle()
+            ThumbnailService.shared.purgeForIdle()
+            PluginImageLoader.shared.purgeForIdle()
+            URLCache.shared.removeAllCachedResponses()
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     private func islandUnderMouse() -> IslandWindow? {
@@ -214,19 +248,32 @@ final class IslandController: NSObject {
             }
             .store(in: &cancellables)
 
-        // Multiple displays: when the mouse moves to another display, the island follows (the "Follow mouse across displays" setting is checked in the callback, so changing it needs no restart)
-        setupMouseTracking()
+        // Multiple displays: only install global/local mouse monitors when following the mouse across >1 displays
+        syncMouseTracking()
     }
 
-    private func setupMouseTracking() {
-        // Global monitors don't receive events on this app's own windows, so listen locally too; while dragging files only dragged events arrive
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
-            self?.followMouseToScreen()
-        }
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-            self?.followMouseToScreen()
-            return event
+    private func syncMouseTracking() {
+        let shouldTrack = followsMouse && NSScreen.screens.count > 1
+        if shouldTrack {
+            guard globalMouseMonitor == nil && localMouseMonitor == nil else { return }
+            // Global monitors don't receive events on this app's own windows, so listen locally too; while dragging files only dragged events arrive
+            let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
+                self?.followMouseToScreen()
+            }
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                self?.followMouseToScreen()
+                return event
+            }
+        } else {
+            if let globalMouseMonitor {
+                NSEvent.removeMonitor(globalMouseMonitor)
+                self.globalMouseMonitor = nil
+            }
+            if let localMouseMonitor {
+                NSEvent.removeMonitor(localMouseMonitor)
+                self.localMouseMonitor = nil
+            }
         }
     }
 
@@ -270,6 +317,7 @@ final class IslandController: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.islandSyncScheduled = false
+            self.syncMouseTracking()
             self.syncOtherIslands()
             self.updateAllIslands()
         }
@@ -282,9 +330,11 @@ final class IslandController: NSObject {
             displays: NSScreen.screens.compactMap(\.displayID),
             primary: mainIslandScreen()?.displayID
         ))
+        var removedAny = false
         for (display, island) in otherIslands where !wanted.contains(display) {
             island.close()
             otherIslands[display] = nil
+            removedAny = true
         }
         for display in wanted where otherIslands[display] == nil {
             let island = IslandWindow(appState: AppState(sharingWith: appState)) {
@@ -292,6 +342,9 @@ final class IslandController: NSObject {
             }
             island.musicIsPlaying = musicIsPlaying
             otherIslands[display] = island
+        }
+        if removedAny {
+            scheduleIdlePurgeIfNeeded()
         }
     }
 
@@ -304,5 +357,8 @@ final class IslandController: NSObject {
     }
 
     func show() { islands.forEach { $0.appState.isIslandVisible = true } }
-    func hide() { islands.forEach { $0.appState.isIslandVisible = false } }
+    func hide() {
+        islands.forEach { $0.appState.isIslandVisible = false }
+        scheduleIdlePurgeIfNeeded()
+    }
 }

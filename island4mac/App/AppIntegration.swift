@@ -19,7 +19,7 @@ final class AppIntegration {
             let controller = IslandController.shared
             hotKeyMonitor = HotKeyMonitor(appState: controller.getAppState(), islandController: controller)
             hotKeyMonitor?.start()
-            // Plugins are separate processes that tell the island what to show; the bundled ones ship in the app
+            // Built-in plugins run in-process natively; external plugins run as isolated child processes
             PluginStore.shared.onOpen = { IslandController.shared.showPluginTab($0, hold: $1) }
             PluginStore.shared.onClose = { IslandController.shared.closePluginTab($0) }
             PluginStore.shared.start()
@@ -88,7 +88,9 @@ final class AppIntegration {
     /// A dev build is a separate app from the installed release, but there is one notch: the release quits while a
     /// dev build runs. Waits until it has, so its hotkeys are free
     private static func quitInstalledRelease() {
-        let releases = NSRunningApplication.runningApplications(withBundleIdentifier: "com.nyaaorick.island4mac")
+        let devID = Bundle.main.bundleIdentifier ?? "com.pixelpsyche.island4mac.dev"
+        let releaseID = devID.hasSuffix(".dev") ? String(devID.dropLast(4)) : "com.pixelpsyche.island4mac"
+        let releases = NSRunningApplication.runningApplications(withBundleIdentifier: releaseID)
         guard let path = releases.first?.bundleURL?.path else { return }
         UserDefaults.standard.set(path, forKey: steppedAsideReleaseKey)
         releases.forEach { $0.terminate() }

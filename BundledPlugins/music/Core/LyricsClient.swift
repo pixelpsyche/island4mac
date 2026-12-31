@@ -1,12 +1,16 @@
 import Foundation
 import OSLog
 
-/// Fetches a track's lyrics from LrcLib or NetEase, remembering what it found
+/// Fetches a track's lyrics from LrcLib or NetEase, with a small bounded cache
+@MainActor
 final class LyricsClient {
     static let shared = LyricsClient()
-    
+
+    private static let maxCachedEntries = 10
+
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "island4mac", category: "LyricsClient")
     private var cache: [String: LyricsResult] = [:]
+    private var cacheOrder: [String] = []
     
     struct LyricsResult {
         let plainText: String
@@ -22,53 +26,42 @@ final class LyricsClient {
         
         // Check the cache
         if let cached = cache[cacheKey] {
-            #if DEBUG
-            #endif
             return cached
         }
-        
-        #if DEBUG
-        #endif
-        
+
         // Route the request according to the setting
         switch source {
         case "lrclib":
             if let result = await fetchFromLrcLib(title: title, artist: artist, album: album) {
-                cache[cacheKey] = result
+                storeCached(result, for: cacheKey)
                 return result
             }
-            
+
         case "netease":
             if let result = await fetchFromNetease(title: title, artist: artist) {
-                cache[cacheKey] = result
+                storeCached(result, for: cacheKey)
                 return result
             }
-            
+
         case "auto":
             fallthrough // Auto mode: try all sources
-            
+
         default:
-            // 1️⃣ Prefer LrcLib (open source, free, stable)
+            // Prefer LrcLib (open source, free, stable)
             if let result = await fetchFromLrcLib(title: title, artist: artist, album: album) {
-                cache[cacheKey] = result
-                #if DEBUG
-                #endif
+                storeCached(result, for: cacheKey)
                 return result
             }
-            
-            // 2️⃣ Try the NetEase Cloud Music API
+
+            // Try the NetEase Cloud Music API
             if let result = await fetchFromNetease(title: title, artist: artist) {
-                cache[cacheKey] = result
-                #if DEBUG
-                #endif
+                storeCached(result, for: cacheKey)
                 return result
             }
-            
-            // 3️⃣ Try the QQ Music API
+
+            // Try the QQ Music API
             if let result = await fetchFromQQMusic(title: title, artist: artist) {
-                cache[cacheKey] = result
-                #if DEBUG
-                #endif
+                storeCached(result, for: cacheKey)
                 return result
             }
         }
@@ -298,8 +291,20 @@ final class LyricsClient {
         return result.sorted { $0.timeInSeconds < $1.timeInSeconds }
     }
     
+    private func storeCached(_ result: LyricsResult, for key: String) {
+        if cache[key] == nil {
+            cacheOrder.append(key)
+        }
+        cache[key] = result
+        while cacheOrder.count > Self.maxCachedEntries {
+            let evicted = cacheOrder.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
+    }
+
     /// Clear the cache
     func clearCache() {
         cache.removeAll()
+        cacheOrder.removeAll()
     }
 }

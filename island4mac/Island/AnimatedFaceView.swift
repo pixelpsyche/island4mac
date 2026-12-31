@@ -1,73 +1,85 @@
 import SwiftUI
-import Combine
 
 struct AnimatedFaceView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBlinking = false
     @State private var lookOffset = CGSize.zero
-    
-    // Timer for random blinks
-    let blinkTimer = Timer.publish(every: 4.0, on: .main, in: .common).autoconnect()
-    // Timer for random looks
-    let lookTimer = Timer.publish(every: 3.0, on: .main, in: .common).autoconnect()
-    
+
     var body: some View {
         HStack(spacing: 8) {
             EyeView(isBlinking: isBlinking, lookOffset: lookOffset)
             EyeView(isBlinking: isBlinking, lookOffset: lookOffset)
         }
-        .onReceive(blinkTimer) { _ in
-            blink()
+        // Single cancellable task with generous sleep tolerance instead of two always-running .common Timers.
+        // Automatically stops when the view disappears or Reduce Motion is enabled.
+        .task(id: reduceMotion) {
+            guard !reduceMotion else {
+                isBlinking = false
+                lookOffset = .zero
+                return
+            }
+
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4.5), tolerance: .seconds(1))
+                guard !Task.isCancelled else { break }
+
+                await performBlink()
+                guard !Task.isCancelled else { break }
+
+                if Int.random(in: 1...100) > 70 {
+                    await performLookAround()
+                }
+            }
         }
-        .onReceive(lookTimer) { _ in
-            lookAround()
+        .onDisappear {
+            isBlinking = false
+            lookOffset = .zero
         }
     }
-    
-    private func blink() {
-        // Random chance to double blink
+
+    @MainActor
+    private func performBlink() async {
         let doubleBlink = Bool.random()
-        
+
         withAnimation(.easeOut(duration: 0.1)) {
             isBlinking = true
         }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(.easeIn(duration: 0.1)) {
+            isBlinking = false
+        }
+
+        if doubleBlink {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.1)) {
+                isBlinking = true
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.1)) {
                 isBlinking = false
             }
-            
-            if doubleBlink {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    withAnimation(.easeOut(duration: 0.1)) {
-                        isBlinking = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        withAnimation(.easeIn(duration: 0.1)) {
-                            isBlinking = false
-                        }
-                    }
-                }
-            }
         }
     }
-    
-    private func lookAround() {
-        // 30% chance to look somewhere, otherwise center
-        if Int.random(in: 1...100) > 70 {
-            let maxOffset: CGFloat = 2.0
-            let randomX = CGFloat.random(in: -maxOffset...maxOffset)
-            let randomY = CGFloat.random(in: -maxOffset...maxOffset)
-            
-            withAnimation(.interactiveSpring(response: 0.5, dampingFraction: 0.7)) {
-                lookOffset = CGSize(width: randomX, height: randomY)
-            }
-            
-            // Return to center after a short while
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                withAnimation(.interactiveSpring(response: 0.5, dampingFraction: 0.7)) {
-                    lookOffset = .zero
-                }
-            }
+
+    @MainActor
+    private func performLookAround() async {
+        let maxOffset: CGFloat = 2.0
+        let randomX = CGFloat.random(in: -maxOffset...maxOffset)
+        let randomY = CGFloat.random(in: -maxOffset...maxOffset)
+
+        withAnimation(.interactiveSpring(response: 0.5, dampingFraction: 0.7)) {
+            lookOffset = CGSize(width: randomX, height: randomY)
+        }
+
+        try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(.interactiveSpring(response: 0.5, dampingFraction: 0.7)) {
+            lookOffset = .zero
         }
     }
 }
@@ -75,7 +87,7 @@ struct AnimatedFaceView: View {
 private struct EyeView: View {
     var isBlinking: Bool
     var lookOffset: CGSize
-    
+
     var body: some View {
         Capsule()
             .fill(Color.white)

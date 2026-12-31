@@ -71,7 +71,7 @@ final class AgentHookInstallerTests: XCTestCase {
     }
 
     func testInstallingTwiceAddsNothing() throws {
-        for agent in AgentKind.allCases {
+        for agent in AgentKind.installableCases {
             let installer = makeInstaller(agent)
             try write(existing, to: installer)
 
@@ -84,7 +84,7 @@ final class AgentHookInstallerTests: XCTestCase {
     }
 
     func testUninstallRestoresTheOriginalSettings() throws {
-        for agent in AgentKind.allCases {
+        for agent in AgentKind.installableCases {
             let installer = makeInstaller(agent)
             try write(existing, to: installer)
 

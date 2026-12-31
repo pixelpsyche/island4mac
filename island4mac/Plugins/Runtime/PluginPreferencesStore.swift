@@ -64,6 +64,6 @@ final class PluginPreferencesStore: ObservableObject {
     static func defaultsKey(for pluginID: String) -> String { "pluginPreferences.\(pluginID)" }
 
     static func service(for pluginID: String) -> String {
-        "\(Bundle.main.bundleIdentifier ?? "com.nyaaorick.island4mac").plugin.\(pluginID)"
+        "\(Bundle.main.bundleIdentifier ?? "com.pixelpsyche.island4mac").plugin.\(pluginID)"
     }
 }

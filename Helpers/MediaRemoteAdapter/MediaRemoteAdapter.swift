@@ -1,4 +1,7 @@
 import Foundation
+import Darwin
+import ImageIO
+import UniformTypeIdentifiers
 
 // The private MediaRemote functions, as the C ABI sees them
 private typealias GetNowPlayingInfo = @convention(c) (DispatchQueue, @escaping @convention(block) (CFDictionary?) -> Void) -> Void
@@ -47,6 +50,47 @@ private final class Streamer: @unchecked Sendable {
         }
     }
 
+    private static let artworkMaxPixelSize = 160
+    private static let artworkJPEGQuality: Double = 0.78
+
+    private static func downscaleArtwork(_ data: Data) -> Data? {
+        let sourceOptions: [CFString: Any] = [
+            kCGImageSourceShouldCache: false,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: artworkMaxPixelSize,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
+            return nil
+        }
+
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+
+        let destinationOptions: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: artworkJPEGQuality,
+        ]
+        CGImageDestinationAddImage(destination, image, destinationOptions as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            return nil
+        }
+        return output as Data
+    }
+
     private func emitSnapshot() {
         var info: [String: Any] = [:]
         var bundleID: String?
@@ -57,7 +101,9 @@ private final class Streamer: @unchecked Sendable {
 
         group.enter()
         getNowPlayingInfo(queue) { raw in
-            if let raw, let dictionary = (raw as NSDictionary) as? [String: Any] { info = dictionary }
+            autoreleasepool {
+                if let raw, let dictionary = (raw as NSDictionary) as? [String: Any] { info = dictionary }
+            }
             group.leave()
         }
 
@@ -77,30 +123,41 @@ private final class Streamer: @unchecked Sendable {
         }
 
         group.notify(queue: queue) { [self] in
-            var payload: [String: Any] = [:]
-            if !info.isEmpty {
-                payload["playing"] = isPlaying
-                if let bundleID { payload["bundleID"] = bundleID }
-                if let parentBundleID { payload["parentBundleID"] = parentBundleID }
+            let isEmpty = autoreleasepool { () -> Bool in
+                var payload: [String: Any] = [:]
+                let empty = info.isEmpty
+                if !empty {
+                    payload["playing"] = isPlaying
+                    if let bundleID { payload["bundleID"] = bundleID }
+                    if let parentBundleID { payload["parentBundleID"] = parentBundleID }
 
-                for key in Streamer.infoKeys {
-                    if let value = info[key.mediaRemote] as? String {
-                        payload[key.json] = value
-                    } else if let value = info[key.mediaRemote] as? NSNumber {
-                        payload[key.json] = value
+                    for key in Streamer.infoKeys {
+                        if let value = info[key.mediaRemote] as? String {
+                            payload[key.json] = value
+                        } else if let value = info[key.mediaRemote] as? NSNumber {
+                            payload[key.json] = value
+                        }
+                    }
+
+                    // Elapsed time was sampled at this moment, not when we read it.
+                    if let timestamp = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
+                        payload["timestamp"] = timestamp.timeIntervalSince1970
+                    }
+
+                    if let artwork = info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data,
+                       !artwork.isEmpty,
+                       let thumbnail = Self.downscaleArtwork(artwork) {
+                        payload["artwork"] = thumbnail.base64EncodedString()
                     }
                 }
-
-                // Elapsed time was sampled at this moment, not when we read it.
-                if let timestamp = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
-                    payload["timestamp"] = timestamp.timeIntervalSince1970
-                }
-
-                if let artwork = info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data, !artwork.isEmpty {
-                    payload["artwork"] = artwork.base64EncodedString()
-                }
+                // Release the raw MediaRemote dictionary (and any multi-MB artwork Data) before draining the pool
+                info.removeAll()
+                writeLine(payload)
+                return empty
             }
-            writeLine(payload)
+            if isEmpty {
+                malloc_zone_pressure_relief(nil, 0)
+            }
         }
     }
 
