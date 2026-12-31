@@ -33,6 +33,8 @@ final class PluginClient {
     private(set) var process: PluginProcess?
     private var restartWork: DispatchWorkItem?
     private var outputBuffer = Data()
+    /// Incremented whenever buffers are reset so reentrant stop()/launch() inside `onMessage` halts delivery cleanly
+    private var bufferGeneration: UInt64 = 0
     /// Dropping the rest of an overlong line until its newline
     private var skippingLine = false
     private var errorBuffer = Data()
@@ -98,6 +100,7 @@ final class PluginClient {
     }
 
     private func clearTransientBuffers() {
+        bufferGeneration &+= 1
         outputBuffer.removeAll(keepingCapacity: false)
         errorBuffer.removeAll(keepingCapacity: false)
         skippingLine = false
@@ -215,17 +218,17 @@ final class PluginClient {
         guard !chunk.isEmpty else { return }
         outputBuffer.append(chunk)
 
+        var pendingLines: [Data] = []
         var cursor = outputBuffer.startIndex
-        while let newline = outputBuffer[cursor...].firstIndex(of: UInt8(ascii: "\n")) {
+        while cursor < outputBuffer.endIndex,
+              let newline = outputBuffer[cursor...].firstIndex(of: UInt8(ascii: "\n")) {
             let slice = outputBuffer[cursor..<newline]
             cursor = outputBuffer.index(after: newline)
             if skippingLine {
                 skippingLine = false
                 continue
             }
-            autoreleasepool {
-                handle(Data(slice))
-            }
+            pendingLines.append(Data(slice))
         }
         if cursor == outputBuffer.endIndex {
             outputBuffer.removeAll(keepingCapacity: false)
@@ -236,6 +239,15 @@ final class PluginClient {
             logger.error("Plugin \(self.manifest.id, privacy: .public) wrote a line over \(Self.maxLineLength) bytes; dropped")
             outputBuffer.removeAll(keepingCapacity: false)
             skippingLine = true
+        }
+
+        // Deliver after compacting outputBuffer so reentrant stop()/launch() inside onMessage cannot invalidate indices.
+        let generation = bufferGeneration
+        for line in pendingLines {
+            guard bufferGeneration == generation else { break }
+            autoreleasepool {
+                handle(line)
+            }
         }
     }
 
