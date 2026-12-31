@@ -1,46 +1,65 @@
 <div align="center">
 
+<img src="./island4mac/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="96" height="96" alt="island4mac App Icon" />
+
 # island4mac
 
-**Turn your MacBook notch into a native Swift Dynamic Island — with music, coding agents, clipboard history, a file shelf, Liquid Glass, and an open plugin ecosystem.**
+**AI-native macOS Dynamic Island in pure Swift — 23 MB idle footprint, Liquid Glass, coding agents, music & lyrics, clipboard history, file shelf, and an open plugin ecosystem.**
 
 [![Release](https://img.shields.io/github/v/release/pixelpsyche/island4mac?style=flat-square&color=2F6BFF&labelColor=131315)](https://github.com/pixelpsyche/island4mac/releases/latest)
+[![Apple Notarized](https://img.shields.io/badge/Apple-Notarized%20%26%20Stapled-131315?style=flat-square&labelColor=131315)](https://github.com/pixelpsyche/island4mac/releases/latest)
+[![Homebrew Cask](https://img.shields.io/badge/Homebrew-Cask-2F6BFF?style=flat-square&labelColor=131315)](https://github.com/pixelpsyche/homebrew-tap)
 [![Platform](https://img.shields.io/badge/macOS-26%2B-131315?style=flat-square&labelColor=131315)](https://github.com/pixelpsyche/island4mac/releases/latest)
-[![Swift](https://img.shields.io/badge/Built%20with-Swift-F05138?style=flat-square&labelColor=131315)](#build-from-source)
+[![Swift](https://img.shields.io/badge/Pure-Swift-F05138?style=flat-square&labelColor=131315)](#build-from-source)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1FC48B?style=flat-square&labelColor=131315)](./LICENSE)
-[![Pixel Psyche](https://img.shields.io/badge/Studio-Pixel%20Psyche%20LLC-131315?style=flat-square&labelColor=131315)](https://software.pixelpsyche.com/island4mac/)
 
 **English** · [简体中文](./README.zh-CN.md)
 
-[Download macOS DMG](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Website](https://software.pixelpsyche.com/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md) · [Architecture](./spec/docs/03-architecture.md)
+[Download macOS DMG (3.3 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [Website](https://software.pixelpsyche.com/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md)
 
 </div>
 
 ---
 
+## Why island4mac 2.0?
+
+| Metric | island4mac 2.0 |
+| --- | --- |
+| **Idle Physical Memory (`footprint`)** | **~23 MB** total · `< 0.35 MB` GPU/image memory · **0 built-in child processes** |
+| **Idle Refresh / Wakeups** | **0 Hz** when paused or collapsed · automatic `malloc_zone_pressure_relief` after 5 s idle |
+| **AI-Native Coding Agents** | **Claude Code**, **Codex**, **Gemini CLI**, **Cursor**, **ZCode** + custom CLI hooks |
+| **Architecture** | **100% pure Swift** (zero Electron, zero third-party deps) · 3.3 MB notarized DMG |
+| **Signing & Trust** | **Developer ID signed & Apple notarized** by **Pixel Psyche LLC (`3K364SBQT3`)** |
+
+---
+
 ## Highlights
 
-- **Music** — Live Now Playing with album artwork, playback controls, audio visualizer, and synced lyrics (LrcLib & NetEase).
-- **Coding Agents** — Live progress from **Claude Code**, **Codex**, and **ZCode** right beside the notch, with interactive permission prompts answered directly in the island.
-- **Clipboard** — Persistent local clipboard history for text and images, opened anytime via `⌥⌘V` with one-tap paste.
-- **Files** — Drag-and-drop shelf in the notch for holding and moving files across apps and Spaces.
-- **Liquid Glass & Solid Themes** — Switch between matte black (or dark gray / deep blue / deep red) and translucent **Liquid Glass** matching macOS Control Center.
-- **Plugin Hub** — Up to 6 tabs (three on each side of the camera). Browse, install, and SHA-256-verify plugins directly in **Settings › Plugins**, or install local `.zip`/folder plugins with one click.
+- **AI-Native Notch Hub** — Live session status beside the notch for **Claude Code**, **Codex**, **Gemini CLI**, **Cursor**, **ZCode**, and any custom CLI agent (`island-agent` / `island-claude-hook`). Shows active tool + elapsed time + multi-agent queue (`+N`), answers permission prompts and multi-step questions right inside the island, and connects all detected agents in one click. Pure event-driven Unix domain socket (0% idle CPU).
+- **Engineered for Near-Zero Idle Overhead** — All 4 built-in modules (**Agents**, **Music**, **Clipboard**, **Files**) run natively in-process with zero persistent helper child processes. Expanded SwiftUI views and `NSGlassEffectView` backdrop surfaces unmount on collapse, adaptive clipboard polling pauses on sleep/lock, image bytes stay on disk only, and idle caches purge automatically after 5 seconds.
+- **Music & Synced Lyrics** — Live Now Playing with downscaled artwork, playback controls, audio visualizer (0 Hz when paused), and synced lyrics (LRCLIB & NetEase).
+- **Clipboard History & File Shelf** — Persistent local text & image clipboard (`⌥⌘V` one-tap paste) plus a lazy on-demand drag-and-drop shelf right beside the camera.
+- **Liquid Glass & Solid Themes** — Matte black (plus dark gray, deep blue, deep red) or translucent **Liquid Glass** matching macOS Control Center.
+- **Open Plugin Ecosystem** — Up to 6 tabs (3 on each side of the camera). Install SHA-256-verified plugins in **Settings › Plugins**; external on-demand plugins sleep to **0 MB** between runs.
 
 ---
 
 ## Install
 
-Requires **macOS 26.0 or later**.
+Requires **macOS 26.0 or later** (Apple Silicon). Signed with Developer ID and notarized by Apple — opens cleanly with zero Gatekeeper warnings.
 
-1. Download [**island4mac.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg), open it, and drag **island4mac.app** to **Applications**.
-2. **First launch:** Because releases are not Apple-notarized yet, macOS shows a security warning on first open. Click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway** beside *island4mac* — or clear the quarantine attribute once in Terminal:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/island4mac.app
-   ```
-3. When prompted, allow **Accessibility** (global hotkeys & full-screen detection) and **Automation** (lyrics, paste, terminal focus).
+### Homebrew (recommended)
 
-Release builds automatically check GitHub on launch and verify update signatures before replacing the app in place.
+```bash
+brew install --cask pixelpsyche/tap/island4mac
+```
+
+### Direct Download
+
+1. Download [**island4mac-2.0.0.dmg**](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) (`3.3 MB`, Apple notarized), open it, and drag **island4mac.app** into **Applications**.
+2. On first launch, grant **Accessibility** (global hotkeys & full-screen video detection) and **Automation** (lyrics, paste, terminal focus).
+
+Release builds check GitHub on launch and verify update signatures against Pixel Psyche LLC's signing requirement before updating in place.
 
 ---
 
@@ -55,16 +74,16 @@ Release builds automatically check GitHub on launch and verify update signatures
 
 ---
 
-## Plugin Ecosystem (`plugins/`)
+## Built-In Modules & Plugin Catalog (`plugins/`)
 
-Everything now lives in one monorepo: **4 bundled plugins** (`BundledPlugins/`) ship inside the app, and **8 official catalog plugins** plus the **IslandKit Swift SDK** live under [`plugins/`](./plugins/).
+Everything lives in one monorepo: **4 native in-process built-in modules** (`BundledPlugins/` + `Drivers/`) and **8 official catalog plugins** plus the **IslandKit Swift SDK** under [`plugins/`](./plugins/).
 
-| Plugin | Folder | Summary |
+| Module / Plugin | Path | Summary |
 | --- | --- | --- |
-| **Music** *(bundled)* | [`BundledPlugins/music`](./BundledPlugins/music) | Now playing, artwork, spectrum visualizer, and synced lyrics |
-| **Agents** *(bundled)* | [`BundledPlugins/agents`](./BundledPlugins/agents) | Claude Code, Codex & ZCode session monitor and permission prompts |
-| **Clipboard** *(bundled)* | [`BundledPlugins/clipboard`](./BundledPlugins/clipboard) | Local text & image clipboard history with quick paste |
-| **Files** *(bundled)* | [`BundledPlugins/files`](./BundledPlugins/files) | Drag-and-drop file shelf beside the camera |
+| **Agents** *(in-process)* | [`BundledPlugins/agents`](./BundledPlugins/agents) | Claude Code, Codex, Gemini CLI, Cursor, ZCode & custom CLI hooks |
+| **Music** *(in-process)* | [`BundledPlugins/music`](./BundledPlugins/music) | Now playing, artwork, spectrum visualizer, and synced lyrics |
+| **Clipboard** *(in-process)* | [`BundledPlugins/clipboard`](./BundledPlugins/clipboard) | Disk-backed text & image clipboard history with adaptive polling |
+| **Files** *(in-process)* | [`BundledPlugins/files`](./BundledPlugins/files) | Lazy on-demand drag-and-drop file shelf beside the camera |
 | **Battery** | [`plugins/battery`](./plugins/battery) | Mac & Bluetooth device batteries with low-battery alerts |
 | **Timer** | [`plugins/timer`](./plugins/timer) | Notch countdown with presets, custom durations, and pause/resume |
 | **System** | [`plugins/system-monitor`](./plugins/system-monitor) | CPU, memory, network, disk, and busiest apps |
@@ -116,12 +135,10 @@ Requires **macOS 26.0+** and **Xcode 26**. No external dependencies or sibling r
 ```bash
 git clone https://github.com/pixelpsyche/island4mac.git
 cd island4mac
-./Launch.command
+open island4mac.xcodeproj
 ```
 
-`Launch.command` builds the separate **island4mac Dev** app (`build/`) signed ad hoc and launches it without touching your installed release settings. You can also open `island4mac.xcodeproj` in Xcode and run the `island4mac` scheme.
-
-Design & engineering documentation lives under [`spec/`](./spec/README.md).
+Or run `xcodebuild -project island4mac.xcodeproj -scheme island4mac build`. Design and architecture docs live under [`spec/`](./spec/README.md).
 
 ---
 
@@ -129,7 +146,7 @@ Design & engineering documentation lives under [`spec/`](./spec/README.md).
 
 **Inspired by:** from [boring.notch](https://github.com/TheBoredTeam/boring.notch) (GPL-3.0), by way of [mac-dynamic-island](https://github.com/RayTracingON/mac-dynamic-island).
 
-The island's window physics, drag detection, and now-playing foundation originate from **boring.notch** (GPL-3.0), by way of **mac-dynamic-island**, re-architected into a modular Swift plugin hub by **[Pixel Psyche LLC](https://pixelpsyche.com)**.
+The island's window physics, drag detection, and now-playing foundation originate from **boring.notch** (GPL-3.0), by way of **mac-dynamic-island**, re-architected into an AI-native, low-memory pure-Swift plugin hub by **[Pixel Psyche LLC](https://pixelpsyche.com)**.
 
 ## License
 

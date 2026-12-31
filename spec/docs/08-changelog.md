@@ -2,16 +2,15 @@
 
 What changed in each release, newest first, for users. Every release adds its section before it is published: `Release.command --publish` uses it as the release notes and refuses a version without one (`spec/skills/release`).
 
-## Unreleased
+## 2.0.0
 
-- The app is called island4mac everywhere now (the menu bar, Settings, permissions), with a new bundle id: a 1.1.0 copy doesn't update itself to this version, so install it from the DMG once and grant Accessibility and Automation again; your plugins and their data move over
-- Settings > Plugins is a hub: installed plugins show their version, status, a switch, an Update button and a menu (Finder, data folder, homepage, uninstall); Update All; the catalog's plugins with description, author and size, a search field, and the install's progress; Install from File takes a plugin's zip or folder from your Mac; the catalog is kept so the pane shows at once and offline; the Plugins item in the sidebar counts the updates; Advanced has the catalog's address
-- Downloads are checked against the catalog's checksum before they are installed
-- Administrator access for plugins: save your password once under Settings > Plugins and allow each plugin that asks with the shield beside its name; it can then flush DNS, measure root-owned folders and the like through the island, without ever seeing the password (protocol 8)
-- Clash Mihomac runs as a plugin (`mihomac island`): the core's mode, your rules and node health in the island, with the dashboard a tap away
-- A plugin that runs on demand shows what it last showed right after launch, without running
-- Clipboard and Music settings show their choices by name ("A week", "NetEase Cloud Music")
-- Removed settings that did nothing: menu bar icon, window shadow, lighting effect, gradient background, colored spectrum, control slots, progress bar color, settings icon in the island, idle face, remember last tab
+Signed with Developer ID and Apple-notarized by **Pixel Psyche LLC (`3K364SBQT3`)** under `com.pixelpsyche.island4mac`.
+
+- **Near-zero idle memory (~23 MB `phys_footprint`):** all four built-in modules (`Agents`, `Music`, `Clipboard`, `Files`) run natively in-process with 0 built-in child processes, 0 Hz idle animations, disk-backed clipboard images, collapsed SwiftUI & `NSGlassEffectView` unmounting, MediaRemote artwork downscaling, and automatic 5 s idle memory purge (`malloc_zone_pressure_relief`)
+- **AI-Native multi-agent hub:** first-class hooks for **Claude Code**, **Codex**, **Gemini CLI**, **Cursor**, **ZCode**, and custom CLI hooks (`island-agent` / `island-claude-hook`), with one-click **Connect all detected**, live active-tool compact status, and zero-timer idle socket handling
+- **Native macOS AppIcon & Apple Notarization:** crisp Liquid Glass obsidian squircle AppIcon, 3.3 MB ULFO DMG, zero Gatekeeper warnings, and Homebrew Cask (`brew install --cask pixelpsyche/tap/island4mac`)
+- **Single monorepo:** merged `plugins/` (`IslandKit`, `island-plugin` CLI, catalog `index.json`, and all 8 official plugins) into `pixelpsyche/island4mac` under GPL-3.0
+- **Plugin Hub & Protocol 8:** checksum-verified installs, Update All, Install from File, offline catalog cache, on-demand `.shown.json` persistence, and Keychain-backed administrator access (`needs: ["admin"]`)
 
 ## 1.1.0
 
