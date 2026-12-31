@@ -21,6 +21,8 @@ final class SettingsDefaults: ObservableObject {
 
     // MARK: - General
     static let launchAtLogin = SettingsKey(key: "launchAtLogin", defaultValue: false)
+    static let automaticallyCheckForUpdates = SettingsKey(key: "automaticallyCheckForUpdates", defaultValue: true)
+    static let automaticallyInstallUpdates = SettingsKey(key: "automaticallyInstallUpdates", defaultValue: false)
     static let openNotchOnHover = SettingsKey(key: "openNotchOnHover", defaultValue: true)
     static let minimumHoverDuration = SettingsKey(key: "minimumHoverDuration", defaultValue: 0.2)
     static let enableHaptics = SettingsKey(key: "enableHaptics", defaultValue: true)

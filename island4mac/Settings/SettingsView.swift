@@ -98,15 +98,23 @@ final class SettingsNavigation: ObservableObject {
 struct MainSettingsView: View {
     @ObservedObject private var navigation = SettingsNavigation.shared
     @ObservedObject private var catalog = PluginCatalogStore.shared
+    @ObservedObject private var updates = UpdateStore.shared
 
     private var selection: SettingsPane { navigation.pane }
+
+    private func badgeCount(for pane: SettingsPane) -> Int {
+        switch pane {
+        case .plugins: return catalog.updates.count
+        case .about: return updates.availableRelease == nil ? 0 : 1
+        default: return 0
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
             List(SettingsPane.allCases, selection: $navigation.pane) { pane in
                 Label(pane.title, systemImage: pane.iconName)
-                    // How many installed plugins the catalog has a newer version of
-                    .badge(pane == .plugins ? catalog.updates.count : 0)
+                    .badge(badgeCount(for: pane))
                     .tag(pane)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)

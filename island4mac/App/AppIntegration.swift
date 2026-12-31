@@ -23,9 +23,9 @@ final class AppIntegration {
             PluginStore.shared.onOpen = { IslandController.shared.showPluginTab($0, hold: $1) }
             PluginStore.shared.onClose = { IslandController.shared.closePluginTab($0) }
             PluginStore.shared.start()
+            UpdateStore.shared.start()
         }
         Task { @MainActor in
-            await Self.checkForUpdate()
             // The catalog, so Settings > Plugins can show at once which plugins have updates
             await PluginCatalogStore.shared.refreshIfStale()
         }
@@ -35,46 +35,13 @@ final class AppIntegration {
     func stop() {
         hotKeyMonitor?.stop()
         // Waits briefly for them to quit, then ends whatever is left, so no plugin outlives the app
-        MainActor.assumeIsolated { PluginStore.shared.stopForQuit() }
+        MainActor.assumeIsolated {
+            UpdateStore.shared.stop()
+            PluginStore.shared.stopForQuit()
+        }
         logger.info("Stopped")
         #if DEBUG
         Self.reopenInstalledRelease()
-        #endif
-    }
-
-    // MARK: - Updates
-
-    /// Once per launch, Release builds look for a newer release on GitHub and offer to install it (UpdateClient).
-    /// Debug builds don't: any release is newer, and installing it would replace the build being worked on
-    @MainActor
-    private static func checkForUpdate() async {
-        #if !DEBUG
-        let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        let client = UpdateClient()
-        guard let release = try? await client.newerRelease(than: current) else { return }
-
-        let alert = NSAlert()
-        alert.messageText = "island4mac \(release.version) is available"
-        alert.informativeText = "You have \(current). Installing replaces this copy and relaunches it; settings and permissions stay."
-        alert.addButton(withTitle: "Install and Relaunch")
-        alert.addButton(withTitle: "Later")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        do {
-            try await client.install(release, over: Bundle.main.bundleURL)
-            UpdateClient.relaunch(Bundle.main.bundleURL)
-            NSApp.terminate(nil)
-        } catch {
-            Logger(subsystem: Log.subsystem, category: "AppIntegration")
-                .error("Update to \(release.version, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            let failed = NSAlert()
-            failed.messageText = "Couldn't install the update"
-            failed.informativeText = "\(error). Download it from GitHub and drag it into Applications instead."
-            failed.addButton(withTitle: "Open Download Page")
-            failed.addButton(withTitle: "Cancel")
-            if failed.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(release.page) }
-        }
         #endif
     }
 

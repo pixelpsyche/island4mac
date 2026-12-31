@@ -2,7 +2,7 @@ import Foundation
 
 /// A dotted version ("1.10.2", or "v1.10.2"), compared number by number: 1.10 is newer than 1.9, and 1.2 is 1.2.0.
 /// Anything that isn't numbers and dots isn't a version
-struct Version: Comparable, Equatable, CustomStringConvertible {
+nonisolated struct Version: Comparable, Equatable, CustomStringConvertible, Sendable {
     let numbers: [Int]
 
     init?(_ text: String) {
