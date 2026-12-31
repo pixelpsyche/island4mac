@@ -270,24 +270,16 @@ final class IslandWindow {
         appState.updateNotchRegion(frame)
     }
 
-    /// The canvas: full expanded size + spring-bounce headroom while open or settling, shrunk tightly to the
-    /// compact panel once collapsed and settled so AppKit/Metal don't retain an oversized backing layer at idle.
+    /// The canvas is fixed at the full expanded size + spring-bounce headroom so resizing the panel viewfinder
+    /// never shifts SwiftUI layout mid-spring (WindowServer clips the backing store to `panel.frame`, and
+    /// `ExpandedIslandRegion` + `IslandGlass` unmount while collapsed).
     /// Pinned to the panel's top edge and horizontally centered on the notch (the screen's center line);
     /// when the collapsed island's wings differ in width the panel is asymmetric, so it can't be centered on the panel
     private func layoutCanvas() {
         guard let container = panel.contentView else { return }
         let bounds = container.bounds
         let screenMidX = currentScreen?.frame.midX ?? panel.frame.midX
-        let size: CGSize
-        if appState.islandMode == .expanded || pendingShrink != nil {
-            size = NotchMetrics.canvasSize(notch: appState.notchSize, largeDisplay: appState.isOnLargeDisplay)
-        } else {
-            let halfWidth = max(screenMidX - panel.frame.minX, panel.frame.maxX - screenMidX)
-            size = CGSize(
-                width: max(panel.frame.width, halfWidth * 2) + 2 * NotchMetrics.overshootMargin,
-                height: max(panel.frame.height, 1)
-            )
-        }
+        let size = NotchMetrics.canvasSize(notch: appState.notchSize, largeDisplay: appState.isOnLargeDisplay)
         let frame = NSRect(
             x: screenMidX - panel.frame.minX - size.width / 2,
             y: bounds.height - size.height,
