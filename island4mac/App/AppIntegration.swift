@@ -47,8 +47,8 @@ final class AppIntegration {
             FullScreenVideo.shared.stop()
             MenuBarSpace.shared.stop()
             UpdateStore.shared.stop()
-            PluginStore.shared.onOpen = nil
-            PluginStore.shared.onClose = nil
+            PluginStore.shared.onOpen = { _, _ in }
+            PluginStore.shared.onClose = { _ in }
             PluginStore.shared.stopForQuit()
         }
         logger.info("Stopped")
