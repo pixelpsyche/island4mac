@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Editors
+.vscode/
+
+# Coverage data an instrumented build writes into the directory it runs in
+*.profraw
+
+# SwiftPM & plugins
+.build/
+.swiftpm/
+Package.resolved

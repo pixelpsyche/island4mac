@@ -1,0 +1,54 @@
+# Tests IslandKit and builds every plugin (Swift packages on IslandKit, and Go modules) on each pull request.
+# On main, releases every plugin version that has no release yet (--latest=false so app releases stay Latest)
+# and updates plugins/index.json.
+name: Plugins
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - '.github/workflows/plugins.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - '.github/workflows/plugins.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plugins-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: plugins
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/mihomac/go.mod
+          cache-dependency-path: plugins/mihomac/go.sum
+
+      - name: Test IslandKit
+        run: swift test
+
+      - name: Build island-plugin
+        run: swift build -c release --product island-plugin
+
+      - name: Build every plugin
+        run: .build/release/island-plugin build --all
+
+      - name: Release new versions and update plugins/index.json
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .build/release/island-plugin publish --repo "$GITHUB_REPOSITORY" --commit
