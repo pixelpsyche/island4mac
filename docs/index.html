@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>island4mac — Dynamic Island for Mac</title>
+  <meta name="description" content="An AI-native Dynamic Island for macOS. Manage coding agents, music, clipboard history and files from your notch. Free, open source, built in Swift.">
+  <link rel="canonical" href="https://pixelpsyche.github.io/island4mac/">
+  <meta property="og:url" content="https://pixelpsyche.github.io/island4mac/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="island4mac — Dynamic Island for Mac">
+  <meta property="og:description" content="Coding agents, music, clipboard history and files in your Mac’s notch.">
+  <meta property="og:image" content="https://pixelpsyche.github.io/island4mac/assets/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="island4mac showing a Claude Code permission request in a MacBook notch">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body id="top">
+<a class="skip" href="#main" data-zh="跳至正文">Skip to content</a>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M17.1 1c.1 2.5-2.2 5.3-5 5.1C12 3.8 14.2 1.3 17.1 1ZM12 7.5c1.3 0 2.5-1.2 4.6-1.2 1.8 0 3.4.8 4.4 2.2-4.2 2.5-3.2 8 .7 9.2-1.1 2.4-2.9 5.5-5 5.5-1.6 0-2.3-1-4.5-1s-3.1 1-4.5 1C4.9 23.2 1.5 17 1.9 12.5c.3-4 3-6.2 5.8-6.2 1.7 0 3.2 1.2 4.3 1.2Z"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.3-4-1.3-.5-1.4-1.3-1.8-1.3-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.3 1.8 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.4-1.3-5.4-5.9 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.4 4.8 18.4 5 18.4 5c.6 1.8.2 3 .1 3.3.8.9 1.2 2 1.2 3.2 0 4.6-2.8 5.6-5.4 5.9.4.4.8 1 .8 2.2v3.2c0 .3.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.4" ry="10"/><path d="M2 12h20"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5Z"/><path d="m8.5 12 2.5 2.5 5-5"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+  <symbol id="note" viewBox="0 0 24 24"><path d="M9 17V6l11-3v12M9 9l11-3"/><g fill="currentColor"><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></g></symbol>
+  <symbol id="clip" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1.5"/><path d="M8 4H6q-2 0-2 2v14q0 2 2 2h12q2 0 2-2V6q0-2-2-2h-2M8 11h8m-8 5h6"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 9h20"/></symbol>
+  <symbol id="wifi" viewBox="0 0 24 24"><path stroke-width="2.8" d="M2 8q10-8 20 0M5.5 12q6.5-5 13 0M9 16q3-2 6 0m-3 4h.01"/></symbol>
+  <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 11v2M4 9h13v6H4z" fill="currentColor"/></symbol>
+  <symbol id="claude" viewBox="0 0 24 24"><path stroke="#ff925f" stroke-width="2.7" d="m2 12 20-1M3 7l18 10M7 3l10 18M13 2l-2 20M18 3 6 21M21 7 3 17"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
+  <symbol id="cursor" viewBox="0 0 24 24"><path d="m9 9 12 5-5 2-2 5zM4 4l2 2m4-4v3M2 10h3m10-6-2 2M4 15l2-2"/></symbol>
+  <symbol id="glass" viewBox="0 0 24 24"><path d="M12 2C10 6 4.5 11 4.5 15a7.5 7.5 0 0 0 15 0C19.5 11 14 6 12 2ZM8 15q0 3 3 3.5"/></symbol>
+  <symbol id="solid" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" d="M7 5v14M17 5v14"/></symbol>
+  <symbol id="forward" viewBox="0 0 24 24"><path fill="currentColor" d="M2 5v14l10-7zM12 5v14l10-7z"/></symbol>
+  <symbol id="swift" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M21.4 16.1C24 9 19.4 3.8 15.7 1c2.7 3.9 3.2 8.5 1.5 11.4C13.6 10.3 9.7 6.7 7 3.7c.8 1.8 2.9 4.8 4.4 6.5C8.5 8.4 5.3 5.8 2.8 3.6c2.1 3.8 6.5 8.8 10 11.5C9.6 17 4.2 16.4.5 13.7c4.3 7 11 9 16.1 6.5 2.7-1.3 4.3-1.6 6.5 1.1.2-2-.4-3.8-1.7-5.2Z"/></symbol>
+  <symbol id="memory" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5"/><path d="M8 2v2m4-2v2m4-2v2M8 20v2m4-2v2m4-2v2M2 8h2m-2 4h2m-2 4h2m16-8h2m-2 4h2m-2 4h2"/></symbol>
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M1 12h5l3-9 6 18 3-9h5"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="14" rx="3"/><path d="M5 16q-2 0-2-2V5q0-3 3-3h8q2 0 2 3"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v7l4 2"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7h.01"/></symbol>
+  <symbol id="controls" viewBox="0 0 24 24"><path d="M2 6h5m4 0h11M2 12h13m4 0h3M2 18h7m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+  <symbol id="keyboard" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="3"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M7 12h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M8 15h8"/></symbol>
+</svg>
+<header class="wrap">
+  <a class="brand" href="#top"><img src="./assets/icon.png" width="44" height="44" alt="">island4mac</a>
+  <nav>
+    <a href="#features" data-zh="功能">Features</a>
+    <a href="#performance" data-zh="性能">Performance</a>
+    <a href="#plugins" data-zh="插件">Plugins</a>
+    <a href="#developers" data-zh="开发者">Developers</a>
+  </nav>
+  <div class="tools">
+    <button id="language"><svg><use href="#globe"/></svg><span data-zh="English">中文</span></button>
+    <a class="pill" href="#download"><span data-zh="下载">Download</span><svg><use href="#down"/></svg></a>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <section class="hero">
+    <div class="pitch">
+      <a class="release" href="https://github.com/pixelpsyche/island4mac/releases/latest"><i></i>v2.0.1 <span data-zh="现已发布">Now available</span><svg><use href="#arrow"/></svg></a>
+      <h1><span data-zh="Mac 上的">Dynamic Island</span><br><em data-zh="灵动岛。">for Mac.</em></h1>
+      <p data-zh="为 AI 而生。在 Mac 刘海里管理编程智能体、控制音乐、查看剪贴板、暂存文件。">An AI-native home for your coding agents, music, clipboard, and files. Right in your Mac’s notch.</p>
+      <div class="actions">
+        <a class="pill primary" href="https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg"><svg><use href="#apple"/></svg><span data-zh="下载 Mac 版">Download for Mac</span></a>
+        <a class="pill outline" href="https://github.com/pixelpsyche/island4mac"><svg><use href="#github"/></svg>GitHub</a>
+      </div>
+      <div class="meta"><svg><use href="#shield"/></svg><span data-zh="Apple 已公证">Apple notarized</span><b>·</b>3.5 MB<b>·</b>macOS 26+</div>
+    </div>
+    <div id="demo">
+      <div class="bezel">
+        <div class="screen" role="group" aria-label="Interactive Mac desktop" data-label="交互式 Mac 桌面">
+          <div class="menu" aria-hidden="true"><svg><use href="#apple"/></svg><strong data-zh="终端">Terminal</strong><span data-zh="文件　编辑　显示　窗口">File　 Edit　 View　 Window</span><svg><use href="#battery"/></svg><svg><use href="#wifi"/></svg><time>9:41</time></div>
+          <div class="island" data-tab="agents">
+            <div class="surface"></div>
+            <button id="wings" aria-label="Expand island" data-label="展开灵动岛" hidden>
+              <span class="compact-agent"><svg><use href="#claude"/></svg><span id="compactStatus"></span></span>
+              <span class="compact-music" hidden><i class="cover"></i><span class="spectrum"><i></i><i></i><i></i><i></i></span></span>
+            </button>
+            <div id="expanded">
+              <div role="tablist" aria-label="Island" data-label="灵动岛">
+                <button role="tab" aria-controls="agents" id="tab-agents" aria-selected="true"><svg><use href="#terminal"/></svg><span data-zh="智能体">Agents</span></button>
+                <button role="tab" aria-controls="music" id="tab-music" aria-selected="false" tabindex="-1"><svg><use href="#note"/></svg><span data-zh="音乐">Music</span></button>
+                <button role="tab" aria-controls="clipboard" id="tab-clipboard" aria-selected="false" tabindex="-1"><svg><use href="#clip"/></svg><span data-zh="剪贴板">Clipboard</span></button>
+                <button role="tab" aria-controls="files" id="tab-files" aria-selected="false" tabindex="-1"><svg><use href="#folder"/></svg><span data-zh="文件">Files</span></button>
+              </div>
+              <button id="lens" aria-label="Collapse island" data-label="收起灵动岛"></button>
+              <div id="agents" role="tabpanel" aria-labelledby="tab-agents">
+                <div class="agent-head"><svg><use href="#claude"/></svg><strong>Claude Code</strong><span>·</span> <span id="project">island4mac</span>
+                  <button id="sessions" aria-expanded="false"><i></i><span data-zh="5 个会话">5 sessions</span> <span>⌄</span></button>
+                </div>
+                <div id="prompt">
+                  <div class="question" data-zh="允许 Claude Code 运行以下命令吗？">Allow Claude Code to run this command?</div>
+                  <code><span>❯</span> swift build -c release</code>
+                  <div class="decisions">
+                    <button data-answer="deny"><svg><use href="#x"/></svg><span data-zh="拒绝">Deny</span></button>
+                    <button data-answer="always" data-zh="始终允许">Always allow</button>
+                    <button data-answer="allow"><svg><use href="#check"/></svg><span data-zh="允许">Allow</span></button>
+                  </div>
+                </div>
+                <div id="sessionRows" hidden></div>
+              </div>
+              <div id="music" role="tabpanel" aria-labelledby="tab-music" hidden>
+                <div class="player">
+                  <div class="cover"></div>
+                  <div class="track">
+                    <span class="spectrum"><i></i><i></i><i></i><i></i></span>
+                    <strong id="track"></strong><span id="artist"></span>
+                    <div id="lyrics"></div>
+                    <input aria-label="Track position" data-label="播放进度" id="seek" type="range" min="0" value="42">
+                    <div class="times"><span id="elapsed"></span><span id="duration"></span></div>
+                    <div class="transport">
+                      <button id="previous" aria-label="Previous track" data-label="上一首"><svg><use href="#forward"/></svg></button>
+                      <button class="playback"><svg><use href="#pause"/></svg></button>
+                      <button id="next" aria-label="Next track" data-label="下一首"><svg><use href="#forward"/></svg></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="clipboard" role="tabpanel" aria-labelledby="tab-clipboard" hidden>
+                <div class="cards"></div>
+                <div class="shelf-tools"><span id="paste" role="status"></span><button id="clearClips" data-zh="清空">Clear</button></div>
+              </div>
+              <div id="files" role="tabpanel" aria-labelledby="tab-files" hidden>
+                <div class="cards"></div>
+                <div class="shelf-tools"><button id="add" data-zh="＋ 添加示例文件">＋ Drop a sample file</button><button id="clearFiles" data-zh="清空">Clear</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="console">
+            <div class="titlebar"><i class="lights"></i><svg><use href="#folder"/></svg><span id="windowTitle">island4mac — zsh</span></div>
+            <div class="shell">
+              <div><b>➜</b> <strong id="directory">island4mac</strong> <span>git:(<em>main</em>)</span> <span id="cli">claude</span></div>
+              <div class="run"><svg><use href="#claude"/></svg><strong id="runner">Claude Code</strong></div>
+              <div id="command"></div>
+              <div id="result" role="status"></div>
+            </div>
+          </div>
+          <button class="sample" draggable="true" aria-label="Add Design folder to Files" data-label="将 Design 文件夹添加至文件架"><i></i>Design</button>
+          <button class="sample document" draggable="true" aria-label="Add README.md to Files" data-label="将 README.md 添加至文件架"><i></i>README.md</button>
+          <div class="dock" aria-hidden="true">
+            <i class="finder"></i><i class="safari"></i><i class="messages"></i><i class="mail"></i><i class="calendar">17</i><i class="memo"></i><i class="itunes"><svg><use href="#note"/></svg></i><i class="prompt">❯_</i><img alt="" src="./assets/icon.png"><i class="bin"></i>
+          </div>
+        </div>
+      </div>
+      <div class="demo-controls">
+        <button id="toggle" aria-expanded="true" aria-controls="expanded"><svg><use href="#cursor"/></svg><span data-zh="试试灵动岛">Try the notch</span><kbd>⇧ ⌘ Space</kbd></button>
+        <button class="playback mini" hidden><svg><use href="#pause"/></svg></button>
+        <div class="switch">
+          <button id="glassMode" aria-pressed="true"><svg><use href="#glass"/></svg><span data-zh="液态玻璃">Liquid Glass</span></button>
+          <button id="solidMode" aria-pressed="false"><svg><use href="#solid"/></svg><span data-zh="纯色">Solid</span></button>
+        </div>
+        <button id="restart" aria-label="Reset demo" data-label="重置演示"><svg><use href="#reset"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <section id="performance">
+    <div class="metrics">
+      <div><svg><use href="#swift"/></svg><div><strong>100% Swift</strong><p data-zh="零第三方依赖">Zero dependencies</p></div></div>
+      <div><svg><use href="#memory"/></svg><div><strong>~23.2 MB</strong><p data-zh="闲置物理内存">Idle memory</p></div></div>
+      <div><svg><use href="#activity"/></svg><div><strong>0 Hz</strong><p data-zh="闲置刷新率">Idle refresh rate</p></div></div>
+      <div><svg><use href="#box"/></svg><div><strong>3.5 MB</strong><p data-zh="通用版 DMG">Universal DMG</p></div></div>
+    </div>
+    <details>
+      <summary><span data-zh="查看 v2.0.1 实测数据">View v2.0.1 performance details</span></summary>
+      <div class="measurements">
+        <article><h3 data-zh="零内存泄漏">Zero leaks</h3><p data-zh="Apple leaks 实测为「0 leaks for 0 total leaked bytes」。闲置时 phys_footprint 约为 23.2 MB，GPU 和图片占用不足 0.35 MB。">Apple’s leaks tool reported “0 leaks for 0 total leaked bytes”. Idle phys_footprint measured about 23.2 MB, with GPU and image memory below 0.35 MB.</p></article>
+        <article><h3 data-zh="内置模块零子进程">No built-in child processes</h3><p data-zh="四个内置模块都在主进程内以 Swift 原生运行，无需 Electron。外部按需插件闲置 15 秒后休眠，内存占用回落至 0 MB。">All four modules run in the app’s Swift process, with no Electron. External on-demand plugins sleep after 15 idle seconds, returning to 0 MB.</p></article>
+        <article><h3 data-zh="停下时，资源也随之释放">Quiet when idle</h3><p data-zh="收起时展开视图和玻璃图层会卸载，暂停播放时频谱刷新降至 0 Hz。闲置 5 秒后，应用调用 malloc_zone_pressure_relief 归还内存。">Collapsing unmounts the expanded views and glass layers. Pausing drops the spectrum to 0 Hz. After 5 idle seconds, malloc_zone_pressure_relief returns memory to macOS.</p></article>
+      </div>
+    </details>
+  </section>
+  <section class="split" id="features">
+    <div class="copy">
+      <div class="label" data-zh="编程智能体">Coding agents</div>
+      <h2 data-zh="审批命令，不用切窗口。">Approve a command<br> without switching windows.</h2>
+      <p data-zh="在刘海里查看各个项目的进度，批准工具调用或回答提问。支持 Claude Code、Codex、Gemini CLI、Cursor、ZCode 和自定义 CLI 钩子。">See which project needs you, approve a tool call, or answer a question in the notch. Connect Claude Code, Codex, Gemini CLI, Cursor, ZCode, or your own CLI hooks.</p>
+      <button class="link" id="retry" data-zh="体验权限审批 ↑">Try a permission request ↑</button>
+    </div>
+    <div class="scenery"><div class="queue"><div class="queue-title"><svg><use href="#terminal"/></svg><span data-zh="智能体">Agents</span><i></i></div><div id="overview"></div></div></div>
+  </section>
+  <section class="shortcuts">
+    <div class="copy">
+      <div class="label" data-zh="快捷键与手势">Shortcuts &amp; gestures</div>
+      <h2 data-zh="一按即达。">One shortcut away.</h2>
+      <p data-zh="直接粘贴刚复制的内容，或把文件拖到刘海旁暂存。用双指向下滑展开，向上滑收起。">Paste a recent clipping or park a file beside the camera. Swipe down on the island to open it, then up to tuck it away.</p>
+    </div>
+    <div class="keys">
+      <div><span data-zh="展开或收起">Open or close</span><kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd></div>
+      <div><span data-zh="显示或隐藏">Show or hide</span><kbd>⌥</kbd><kbd>⌘</kbd><kbd>Space</kbd></div>
+      <div><span data-zh="打开剪贴板">Open Clipboard</span><kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd></div>
+      <div><span data-zh="在灵动岛上双指滑动">Two-finger swipe on the island</span><kbd>↓</kbd><kbd>↑</kbd></div>
+    </div>
+  </section>
+  <section class="split" id="plugins">
+    <div class="copy">
+      <div class="label" data-zh="设置 › 插件">Settings › Plugins</div>
+      <h2 data-zh="你的刘海，由你搭配。">Make room for your tools.</h2>
+      <p data-zh="四个内置模块开箱即用，另有八款官方插件可选，安装前会校验 SHA-256。摄像头两侧各放三个标签，最多六个。">Start with four built-in modules. Pick from eight official plugins, verified with SHA-256 before installation. Arrange up to six tabs, three on each side of the camera.</p>
+      <a class="link" href="https://github.com/pixelpsyche/island4mac/blob/main/plugins/README.md" data-zh="查看插件文档 ↗">Explore the plugin docs ↗</a>
+    </div>
+    <div class="settings-stage">
+      <div class="settings">
+        <aside><i class="lights"></i><div data-zh="通用">General</div><div data-zh="外观">Appearance</div><div data-zh="标签页">Tabs</div><div data-zh="插件">Plugins</div><div data-zh="媒体">Media</div><div data-zh="快捷键">Shortcuts</div><div data-zh="高级">Advanced</div><div data-zh="关于">About</div></aside>
+        <div class="plugin-body">
+          <h3 data-zh="插件">Plugins</h3>
+          <h4 data-zh="已安装">Installed</h4>
+          <div id="installed"></div>
+          <div class="search"><h4 data-zh="可用插件">Available</h4><input type="search" placeholder="Search" id="search" aria-label="Search plugins" data-label="搜索插件"></div>
+          <div id="available"></div>
+        </div>
+      </div>
+      <small data-zh="交互预览 · 设置仅在此页面生效">Interactive preview · Changes stay on this page</small>
+    </div>
+  </section>
+  <section class="split" id="developers">
+    <div class="copy">
+      <div class="label" data-zh="开发者">Developers</div>
+      <h2 data-zh="用 IslandKit 写个插件。">Build with IslandKit.</h2>
+      <p data-zh="用 Swift 声明内容，或用任意语言通过标准输入输出交换逐行 JSON 消息。界面由灵动岛原生绘制。试试点按计数器，看看消息如何变化。">Describe your content in Swift or send one JSON object per line over standard I/O in any language. The island draws the native UI. Tap the counter to see the messages change.</p>
+      <div class="links"><a class="link" href="https://github.com/pixelpsyche/island4mac/blob/main/plugins/README.md" data-zh="Swift SDK 文档 ↗">Swift SDK ↗</a><a class="link" href="https://github.com/pixelpsyche/island4mac/blob/main/spec/docs/04-plugin-protocol.md" data-zh="协议规范 ↗">Protocol spec ↗</a></div>
+    </div>
+    <div class="editor">
+      <div role="tablist" aria-label="Plugin example" data-label="插件示例">
+        <button id="swiftTab" role="tab" aria-selected="true" aria-controls="swiftCode"><svg><use href="#swift"/></svg>IslandKit</button>
+        <button id="jsonTab" role="tab" aria-selected="false" aria-controls="jsonCode" tabindex="-1">JSON Lines</button>
+      </div>
+      <pre role="tabpanel" id="swiftCode" aria-labelledby="swiftTab"><code><b>import</b> IslandKit
+
+<b>@State var</b> count = <i>0</i>
+
+<b>var</b> body: <em>some IslandContent</em> {
+    Row(<i>"Taps · \(count)"</i>, symbol: <i>"hand.tap"</i>) {
+        count += <i>1</i>
+    }
+    Button(<i>"Reset"</i>) { count = <i>0</i> }
+}</code></pre>
+      <pre role="tabpanel" id="jsonCode" aria-labelledby="jsonTab" hidden></pre>
+      <div class="counter"><button id="count"><svg><use href="#cursor"/></svg><span></span></button><button id="zero" data-zh="重置">Reset</button></div>
+    </div>
+  </section>
+  <section id="download">
+    <img src="./assets/icon.png" width="100" height="100" alt="">
+    <h2 data-zh="下载 island4mac">Get island4mac.</h2>
+    <p data-zh="免费开源 · 适用于配备 Apple 芯片、运行 macOS 26.0 或更高版本的 Mac">Free and open source for Apple Silicon Macs running macOS 26.0 or later.</p>
+    <a class="primary pill" href="https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg"><svg><use href="#apple"/></svg><span data-zh="下载 DMG · 3.5 MB">Download DMG · 3.5 MB</span></a>
+    <div class="brew"><code>brew install --cask pixelpsyche/tap/island4mac</code><button id="copyBrew" aria-label="Copy Homebrew command" data-label="复制 Homebrew 命令"><svg><use href="#copy"/></svg></button></div>
+    <div id="copied" role="status"></div>
+    <details><summary data-zh="签名、架构和自动更新">Signing, architectures &amp; automatic updates</summary><p data-zh="通用版 DMG（arm64 和 x86_64）由 Pixel Psyche LLC（3K364SBQT3）使用 Developer ID 签名，已通过 Apple 公证。内置更新器使用 ETag 检查 GitHub Releases，内容未变时返回 304。更新前用 CryptoKit 流式校验 SHA-256，并核对 Pixel Psyche LLC 签名。">The Universal DMG (arm64 and x86_64) is Developer ID signed by Pixel Psyche LLC (3K364SBQT3) and Apple notarized. The updater checks GitHub Releases with ETags (304 when unchanged), streams SHA-256 verification with CryptoKit, and checks the Pixel Psyche LLC signature before installing.</p></details>
+  </section>
+</main>
+<footer class="wrap">
+  <div><a href="#top" class="brand"><img src="./assets/icon.png" width="36" height="36" alt="">island4mac</a>Pixel Psyche LLC</div>
+  <div><a href="https://github.com/pixelpsyche/island4mac">GitHub</a><a href="https://github.com/pixelpsyche/island4mac/releases/latest" data-zh="发布记录">Releases</a><a href="https://github.com/pixelpsyche/island4mac/issues" data-zh="问题反馈">Issues</a><a href="https://github.com/pixelpsyche/island4mac/blob/main/LICENSE">GPL-3.0</a></div>
+  <small data-zh="灵感源自 boring.notch（GPL-3.0），经由 mac-dynamic-island。">Inspired by boring.notch (GPL-3.0), by way of mac-dynamic-island</small>
+</footer>
+</body>
+</html>

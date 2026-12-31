@@ -15,7 +15,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-[Download macOS DMG (3.5 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [Website](https://software.pixelpsyche.com/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md)
+[Download macOS DMG (3.5 MB)](https://github.com/pixelpsyche/island4mac/releases/latest/download/island4mac.dmg) · [Homebrew Cask](https://github.com/pixelpsyche/homebrew-tap) · [Website](https://pixelpsyche.github.io/island4mac/) · [Plugins & IslandKit](./plugins/README.md) · [Plugin Protocol](./spec/docs/04-plugin-protocol.md)
 
 </div>
 
