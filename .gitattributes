@@ -1,0 +1,7 @@
+# Keep GitHub's language bar focused on the Swift macOS app and IslandKit SDK
+# while keeping the single-repo layout intact.
+plugins/mihomac/** linguist-vendored
+docs/** linguist-documentation
+scripts/** linguist-detectable=false
+*.command linguist-detectable=false
+*.sh linguist-detectable=false
