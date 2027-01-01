@@ -45,6 +45,7 @@
   <symbol id="wifi" viewBox="0 0 24 24"><path stroke-width="2.4" d="M2 8q10-8 20 0M5.5 12q6.5-5 13 0M9 16q3-2 6 0m-3 4h.01"/></symbol>
   <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 11v2M4 9h13v6H4z" fill="currentColor"/></symbol>
   <symbol id="claude" viewBox="0 0 24 24"><path stroke="#d97757" stroke-width="2.5" d="m2 12 20-1M3 7l18 10M7 3l10 18M13 2l-2 20M18 3 6 21M21 7 3 17"/></symbol>
+  <symbol id="claude-mono" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2.5" d="m2 12 20-1M3 7l18 10M7 3l10 18M13 2l-2 20M18 3 6 21M21 7 3 17"/></symbol>
   <symbol id="codex" viewBox="0 0 24 24"><path stroke-width="2" d="M7 19.5a5.2 5.2 0 0 1-2.2-9.8 7.9 7.9 0 0 1 15-.7 5.5 5.5 0 0 1-2.3 10.5Zm.8-9.5 3 3-3 3m5.2-.8h3.8"/></symbol>
   <symbol id="gemini" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 1Q12.8 11.2 23 12 12.8 12.8 12 23 11.2 12.8 1 12 11.2 11.2 12 1"/></symbol>
   <symbol id="cursor-logo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 1 22 6.8v10.4L12 23 2 17.2V6.8Zm-8 6.5L12 21V12l8-4.5Z"/></symbol>
@@ -279,6 +280,88 @@
     </details>
   </section>
 
+  <section id="native-macro" class="macro-showcase" aria-labelledby="macro-title">
+    <div class="macro-copy">
+      <div class="macro-kicker" data-zh="纯 Swift 原生界面">Pure Swift · Native macOS</div>
+      <h2 id="macro-title" data-zh="每一处细节，原生打磨。">All wrapped in a quiet,<br>native macOS app.</h2>
+      <p data-zh="零 Electron、零 WebView。从灵动岛会话列表到权限审批与内联回复，每一像素都由原生 SwiftUI 与 AppKit 渲染，闲置仅 23.2 MB。">Zero Electron. Zero WebViews. Every session row, permission prompt, and live activity renders in native SwiftUI and AppKit—resting at 23.2 MB.</p>
+    </div>
+
+    <div class="macro-stage" aria-label="Interactive 3D close-up of native island4mac agent sessions" data-label="island4mac 原生会话界面 3D 微距展示">
+      <div class="macro-plane">
+        <div class="macro-window">
+          <div class="macro-left">
+            <div class="macro-chrome" aria-hidden="true">
+              <span class="macro-lights"><i></i><i></i><i></i></span>
+              <span class="macro-sidebar-glyph"><svg><use href="#terminal"/></svg></span>
+            </div>
+
+            <div class="macro-group" data-zh="运行中">Working</div>
+            <button type="button" class="macro-row" data-macro="0">
+              <span class="macro-badge"><svg aria-hidden="true"><use href="#claude-mono"/></svg></span>
+              <span class="macro-row-body">
+                <strong data-zh="校验通用架构发布切片">Verify Universal release slices</strong>
+                <span class="macro-row-meta">
+                  <span class="macro-repo">island4mac</span>
+                  <span class="macro-pill" data-zh="运行 xcodebuild test">Running xcodebuild test</span>
+                </span>
+              </span>
+              <time>1m</time>
+            </button>
+
+            <button type="button" class="macro-row is-active" data-macro="1" aria-pressed="true">
+              <span class="macro-badge is-brand"><svg aria-hidden="true"><use href="#claude-mono"/></svg></span>
+              <span class="macro-row-body">
+                <strong data-zh="打磨 Liquid Glass 刘海物理动效">Polish Liquid Glass notch physics</strong>
+                <span class="macro-row-meta">
+                  <span class="macro-repo">island4mac</span>
+                  <span class="macro-pill" data-zh="编辑 NotchHomeView.swift">Editing NotchHomeView.swift</span>
+                </span>
+              </span>
+              <time data-zh="刚刚">now</time>
+            </button>
+
+            <div class="macro-group" data-zh="已完成">Done</div>
+            <button type="button" class="macro-row" data-macro="2">
+              <span class="macro-badge is-done"><svg aria-hidden="true"><use href="#check"/></svg></span>
+              <span class="macro-row-body">
+                <strong data-zh="审计闲置物理内存与零泄漏">Audit idle footprint &amp; zero leaks</strong>
+                <span class="macro-row-meta">
+                  <span class="macro-repo">BundledPlugins</span>
+                  <span class="macro-pill" data-zh="0 leaks · 23.2 MB">0 leaks · 23.2 MB</span>
+                </span>
+              </span>
+              <time>17m</time>
+            </button>
+
+            <button type="button" class="macro-row" data-macro="3">
+              <span class="macro-badge is-done"><svg aria-hidden="true"><use href="#check"/></svg></span>
+              <span class="macro-row-body">
+                <strong data-zh="公证装订 3.5 MB 通用版 DMG">Sign &amp; notarize Universal DMG</strong>
+                <span class="macro-row-meta">
+                  <span class="macro-repo">Release</span>
+                  <span class="macro-pill">Pixel Psyche LLC</span>
+                </span>
+              </span>
+              <time>2h</time>
+            </button>
+          </div>
+
+          <div class="macro-right" aria-hidden="true">
+            <ul class="macro-log" id="macroLog">
+              <li>Read <code>IslandBackground.swift</code></li>
+              <li>Unmount <code>NSGlassEffectView</code> on collapse</li>
+              <li>Verified <code>phys_footprint</code> 23.2 MB · 0 leaks</li>
+            </ul>
+            <div class="macro-cooked" id="macroCooked"><span>✳</span> Cooked for 14s</div>
+            <div class="macro-prompt"><span>❯</span> <span id="macroPrompt">swift test --filter MemoryLifecycleTests</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="macro-vignette" aria-hidden="true"></div>
+    </div>
+  </section>
+
   <section class="split" id="features">
     <div class="copy">
       <div class="label" data-zh="AI 编程智能体">Coding agents</div>
@@ -309,6 +392,30 @@
       <div><span data-zh="显示或隐藏灵动岛">Show or hide the island</span><kbd>⌥</kbd><kbd>⌘</kbd><kbd>Space</kbd></div>
       <div><span data-zh="打开剪贴板标签页">Open Clipboard</span><kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd></div>
       <div><span data-zh="在灵动岛上双指滑动">Two-finger swipe on the island</span><kbd>↓</kbd><kbd>↑</kbd></div>
+    </div>
+  </section>
+
+  <section id="ecosystem" class="crystal-showcase" aria-labelledby="ecosystem-title">
+    <div class="crystal-copy">
+      <div class="crystal-kicker" data-zh="模块化内核 · 开放插件">Modular Core · Open Plugins</div>
+      <h2 id="ecosystem-title" data-zh="八大能力，收于一岛。">Eight modules.<br>One quiet hull.</h2>
+      <p data-zh="Agents、Music、Clipboard、Files 四个内置模块全部运行于同一纯 Swift 进程内，零常驻子进程；还可按需一键安装电池、倒计时、系统监控与存储清理等 SHA-256 校验插件。">Four built-in modules run natively inside one Swift process—Agents, Music, Clipboard, and Files—with zero persistent helper daemons. Add Battery, Timer, System, Storage, or build your own with IslandKit.</p>
+      <div class="crystal-pillars">
+        <article>
+          <h3 data-zh="进程内纯 Swift 内核">In-process native core</h3>
+          <p data-zh="内置四模块零子进程常驻；折叠 5 秒后自动归还内存，暂停时刷新率降至 0 Hz。">All four core tabs execute natively in-process. Idle memory releases after 5 s; paused states drop to 0 Hz.</p>
+        </article>
+        <article>
+          <h3 data-zh="按需插件 · 闲置回落 0 MB">On-demand catalog · 0 MB idle</h3>
+          <p data-zh="每个目录插件安装前均校验 SHA-256 摘要，外部按需插件空闲 15 秒自动休眠。">Every catalog plugin is SHA-256 verified before install and sleeps back to 0 MB after 15 idle seconds.</p>
+        </article>
+      </div>
+    </div>
+    <div class="crystal-visual">
+      <img id="crystalCubes" src="./assets/crystal-modules-3d.webp" width="1344" height="756" loading="lazy" decoding="async" alt="Eight floating smoked-crystal glass squircle tiles with luminous white dotted-matrix icons for Agents, Music, Clipboard, Files, Battery, Timer, IslandKit, and Notarized Security">
+      <div class="crystal-legend" aria-hidden="true">
+        <span>Agents</span><i>·</i><span>Music</span><i>·</i><span>Clipboard</span><i>·</i><span>Files</span><i>·</i><span>Battery</span><i>·</i><span>Timer</span><i>·</i><span>IslandKit</span><i>·</i><span>Notarized</span>
+      </div>
     </div>
   </section>
 
