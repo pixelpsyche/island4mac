@@ -841,63 +841,32 @@
     copyTimer = setTimeout(() => text('#copied', ''), 2600);
   };
 
-  // Macro 3D oblique showcase interactivity + subtle smoked-crystal parallax
-  const macroDetails = [
-    {
-      log: [
-        ['Read <code>app.yml</code>', '读取 <code>app.yml</code>'],
-        ['Run <code>lipo -info island4mac</code> (arm64 + x86_64)', '校验 <code>lipo -info island4mac</code>（arm64 + x86_64）'],
-        ['78 tests passed on <code>macos-26-intel</code>', '78 项测试在 <code>macos-26-intel</code> 全部通过'],
-      ],
-      cooked: ['Cooked for 38s', '耗时 38 秒完成'],
-      prompt: 'xcodebuild test -scheme island4mac',
-    },
-    {
-      log: [
-        ['Read <code>IslandBackground.swift</code>', '读取 <code>IslandBackground.swift</code>'],
-        ['Unmount <code>NSGlassEffectView</code> on collapse', '折叠自动卸载 <code>NSGlassEffectView</code>'],
-        ['Verified <code>phys_footprint</code> 23.2 MB · 0 leaks', '实测 <code>phys_footprint</code> 23.2 MB · 0 泄漏'],
-      ],
-      cooked: ['Cooked for 14s', '耗时 14 秒完成'],
-      prompt: 'swift test --filter MemoryLifecycleTests',
-    },
-    {
-      log: [
-        ['Attached Apple <code>leaks</code> to running app', '使用 Apple <code>leaks</code> 挂载运行态进程'],
-        ['Sent 50 live hook events over <code>hook.sock</code>', '经 <code>hook.sock</code> 发送 50 次实时事件'],
-        ['0 leaks for 0 total leaked bytes · FDs 59 → 59', '0 leaks for 0 total leaked bytes · FD 59 → 59'],
-      ],
-      cooked: ['Cooked for 22s', '耗时 22 秒完成'],
-      prompt: 'leaks island4mac && footprint island4mac',
-    },
-    {
-      log: [
-        ['Developer ID Application: Pixel Psyche LLC', 'Developer ID 签名：Pixel Psyche LLC'],
-        ['<code>xcrun notarytool submit</code> · Accepted', '<code>xcrun notarytool submit</code> · 已通过公证'],
-        ['Stapled <code>island4mac-2.0.1.dmg</code> (3.5 MB)', '已装订 <code>island4mac-2.0.1.dmg</code>（3.5 MB）'],
-      ],
-      cooked: ['Cooked for 51s', '耗时 51 秒完成'],
-      prompt: 'spctl -a -vvv /Applications/island4mac.app',
-    },
-  ];
+  // Interactive 3D macro real Dynamic Island (tabs + active row focus)
   let macroIndex = 1;
   function renderMacro() {
-    const item = macroDetails[macroIndex];
     all('.macro-row').forEach((row, i) => {
       const on = i === macroIndex;
       row.classList.toggle('is-active', on);
       row.setAttribute('aria-pressed', String(on));
     });
-    const logEl = $('#macroLog');
-    if (logEl) logEl.innerHTML = item.log.map(([en, cn]) => `<li>${t(en, cn)}</li>`).join('');
-    const cookedEl = $('#macroCooked');
-    if (cookedEl) cookedEl.innerHTML = `<span>✳</span> ${t(item.cooked[0], item.cooked[1])}`;
-    text('#macroPrompt', item.prompt);
   }
   all('.macro-row').forEach((row) => {
     row.onclick = () => {
       macroIndex = Number(row.dataset.macro);
       renderMacro();
+    };
+  });
+  all('.macro-tab').forEach((tab) => {
+    tab.onclick = () => {
+      const target = tab.dataset.mtab;
+      all('.macro-tab').forEach((tBtn) => {
+        const on = tBtn === tab;
+        tBtn.classList.toggle('is-active', on);
+        tBtn.setAttribute('aria-selected', String(on));
+      });
+      all('.macro-body').forEach((panel) => {
+        panel.hidden = panel.id !== `macro-panel-${target}`;
+      });
     };
   });
 

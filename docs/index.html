@@ -282,79 +282,142 @@
 
   <section id="native-macro" class="macro-showcase" aria-labelledby="macro-title">
     <div class="macro-copy">
-      <div class="macro-kicker" data-zh="纯 Swift 原生界面">Pure Swift · Native macOS</div>
-      <h2 id="macro-title" data-zh="每一处细节，原生打磨。">All wrapped in a quiet,<br>native macOS app.</h2>
-      <p data-zh="零 Electron、零 WebView。从灵动岛会话列表到权限审批与内联回复，每一像素都由原生 SwiftUI 与 AppKit 渲染，闲置仅 23.2 MB。">Zero Electron. Zero WebViews. Every session row, permission prompt, and live activity renders in native SwiftUI and AppKit—resting at 23.2 MB.</p>
+      <div class="macro-kicker" data-zh="纯 Swift 原生灵动岛">Pure Swift · Native Notch</div>
+      <h2 id="macro-title" data-zh="每一处细节，长在刘海里。">All wrapped in a quiet,<br>native Dynamic Island.</h2>
+      <p data-zh="没有多余弹窗，没有 WebView。摄像头两侧排布标签页，每一张玻璃瓦片、权限审批与实时进度都直接从 MacBook 刘海原生展开，闲置仅 23.2 MB。">No stray floating chrome, no WebViews. Tabs flank the camera lens, and every glass tile, permission prompt, and live session grows straight out of the MacBook notch—resting at 23.2 MB.</p>
     </div>
 
-    <div class="macro-stage" aria-label="Interactive 3D close-up of native island4mac agent sessions" data-label="island4mac 原生会话界面 3D 微距展示">
+    <div class="macro-stage" aria-label="Interactive 3D macro close-up of the real island4mac Dynamic Island" data-label="真实 island4mac 灵动岛 3D 微距展示">
       <div class="macro-plane">
-        <div class="macro-window">
-          <div class="macro-left">
-            <div class="macro-chrome" aria-hidden="true">
-              <span class="macro-lights"><i></i><i></i><i></i></span>
-              <span class="macro-sidebar-glyph"><svg><use href="#terminal"/></svg></span>
-            </div>
-
-            <div class="macro-group" data-zh="运行中">Working</div>
-            <button type="button" class="macro-row" data-macro="0">
-              <span class="macro-badge"><svg aria-hidden="true"><use href="#claude-mono"/></svg></span>
-              <span class="macro-row-body">
-                <strong data-zh="校验通用架构发布切片">Verify Universal release slices</strong>
-                <span class="macro-row-meta">
-                  <span class="macro-repo">island4mac</span>
-                  <span class="macro-pill" data-zh="运行 xcodebuild test">Running xcodebuild test</span>
-                </span>
-              </span>
-              <time>1m</time>
-            </button>
-
-            <button type="button" class="macro-row is-active" data-macro="1" aria-pressed="true">
-              <span class="macro-badge is-brand"><svg aria-hidden="true"><use href="#claude-mono"/></svg></span>
-              <span class="macro-row-body">
-                <strong data-zh="打磨 Liquid Glass 刘海物理动效">Polish Liquid Glass notch physics</strong>
-                <span class="macro-row-meta">
-                  <span class="macro-repo">island4mac</span>
-                  <span class="macro-pill" data-zh="编辑 NotchHomeView.swift">Editing NotchHomeView.swift</span>
-                </span>
-              </span>
-              <time data-zh="刚刚">now</time>
-            </button>
-
-            <div class="macro-group" data-zh="已完成">Done</div>
-            <button type="button" class="macro-row" data-macro="2">
-              <span class="macro-badge is-done"><svg aria-hidden="true"><use href="#check"/></svg></span>
-              <span class="macro-row-body">
-                <strong data-zh="审计闲置物理内存与零泄漏">Audit idle footprint &amp; zero leaks</strong>
-                <span class="macro-row-meta">
-                  <span class="macro-repo">BundledPlugins</span>
-                  <span class="macro-pill" data-zh="0 leaks · 23.2 MB">0 leaks · 23.2 MB</span>
-                </span>
-              </span>
-              <time>17m</time>
-            </button>
-
-            <button type="button" class="macro-row" data-macro="3">
-              <span class="macro-badge is-done"><svg aria-hidden="true"><use href="#check"/></svg></span>
-              <span class="macro-row-body">
-                <strong data-zh="公证装订 3.5 MB 通用版 DMG">Sign &amp; notarize Universal DMG</strong>
-                <span class="macro-row-meta">
-                  <span class="macro-repo">Release</span>
-                  <span class="macro-pill">Pixel Psyche LLC</span>
-                </span>
-              </span>
-              <time>2h</time>
-            </button>
+        <div class="macro-screen">
+          <div class="macro-menubar" aria-hidden="true">
+            <svg><use href="#apple"/></svg>
+            <strong data-zh="终端">Terminal</strong>
+            <span data-zh="文件">File</span>
+            <span data-zh="编辑">Edit</span>
+            <span data-zh="显示">View</span>
+            <span class="macro-mb-right"><svg><use href="#battery"/></svg><svg><use href="#wifi"/></svg><time>9:41</time></span>
           </div>
 
-          <div class="macro-right" aria-hidden="true">
-            <ul class="macro-log" id="macroLog">
-              <li>Read <code>IslandBackground.swift</code></li>
-              <li>Unmount <code>NSGlassEffectView</code> on collapse</li>
-              <li>Verified <code>phys_footprint</code> 23.2 MB · 0 leaks</li>
-            </ul>
-            <div class="macro-cooked" id="macroCooked"><span>✳</span> Cooked for 14s</div>
-            <div class="macro-prompt"><span>❯</span> <span id="macroPrompt">swift test --filter MemoryLifecycleTests</span></div>
+          <div class="macro-island" data-macro-tab="agents">
+            <div class="macro-camera-row">
+              <div class="macro-tabs-left" role="tablist" aria-label="Macro island preview tabs" data-label="微距灵动岛预览标签">
+                <button type="button" class="macro-tab is-active" data-mtab="agents" aria-selected="true"><svg aria-hidden="true"><use href="#terminal"/></svg><span data-zh="智能体">Agents</span></button>
+                <button type="button" class="macro-tab" data-mtab="music" aria-selected="false"><svg aria-hidden="true"><use href="#note"/></svg><span data-zh="音乐">Music</span></button>
+              </div>
+              <span class="macro-camera-lens" aria-hidden="true"></span>
+              <div class="macro-tabs-right">
+                <button type="button" class="macro-tab" data-mtab="clipboard" aria-selected="false"><svg aria-hidden="true"><use href="#clip"/></svg><span data-zh="剪贴板">Clipboard</span></button>
+                <button type="button" class="macro-tab" data-mtab="files" aria-selected="false"><svg aria-hidden="true"><use href="#folder"/></svg><span data-zh="文件">Files</span></button>
+              </div>
+            </div>
+
+            <!-- Real Agents tab inside the 3D macro island -->
+            <div class="macro-body" id="macro-panel-agents">
+              <button type="button" class="macro-row state-working" data-macro="0">
+                <svg class="state-glyph" aria-hidden="true"><use href="#ellipsis"/></svg>
+                <span class="macro-row-body">
+                  <strong>island4mac · Claude Code</strong>
+                  <span class="macro-status" data-zh="正在运行 xcodebuild test">Running Bash(xcodebuild test)</span>
+                  <span class="macro-task" data-zh="任务 3/5 · 校验通用架构切片">Tasks 3/5 · Verify Universal slices</span>
+                </span>
+                <time>Claude · 0:12</time>
+              </button>
+
+              <button type="button" class="macro-row state-attention is-active" data-macro="1" aria-pressed="true">
+                <svg class="state-glyph" aria-hidden="true"><use href="#hand"/></svg>
+                <span class="macro-row-body">
+                  <strong data-zh="island4mac · Claude Code 需要授权">island4mac · Claude Code needs permission</strong>
+                  <span class="macro-status">Bash(swift build -c release)</span>
+                  <span class="macro-task" data-zh="编辑 NotchHomeView.swift · 构建通用版归档">Editing NotchHomeView.swift · Build Universal archive</span>
+                </span>
+                <time class="detail-attention" data-zh="刚刚">now</time>
+              </button>
+
+              <button type="button" class="macro-row state-working" data-macro="2">
+                <svg class="state-glyph" aria-hidden="true"><use href="#ellipsis"/></svg>
+                <span class="macro-row-body">
+                  <strong>IslandKit · Codex</strong>
+                  <span class="macro-status" data-zh="正在运行 swift test">Running swift test</span>
+                  <span class="macro-task" data-zh="任务 2/4 · 协议序列化测试">Tasks 2/4 · Protocol serialization</span>
+                </span>
+                <time>Codex · 0:47</time>
+              </button>
+
+              <button type="button" class="macro-row state-done" data-macro="3">
+                <svg class="state-glyph" aria-hidden="true"><use href="#check-circle"/></svg>
+                <span class="macro-row-body">
+                  <strong>LyricsView · Cursor</strong>
+                  <span class="macro-status" data-zh="构建完成 · 0 泄漏">Build complete · 0 leaks</span>
+                  <span class="macro-task" data-zh="任务 4/4 · 闲置内存 23.2 MB">Tasks 4/4 · 23.2 MB idle footprint</span>
+                </span>
+                <time>Cursor · 2:12</time>
+              </button>
+
+              <div class="macro-island-actions" aria-hidden="true">
+                <span class="macro-action-pill"><svg><use href="#x"/></svg><span data-zh="拒绝">Deny</span></span>
+                <span class="macro-action-pill"><svg><use href="#seal"/></svg><span data-zh="始终允许">Always allow</span></span>
+                <span class="macro-action-pill is-primary"><svg><use href="#check"/></svg><span data-zh="允许">Allow</span></span>
+              </div>
+            </div>
+
+            <!-- Real Music tab inside the 3D macro island -->
+            <div class="macro-body" id="macro-panel-music" hidden>
+              <div class="macro-music-tile">
+                <div class="macro-album" aria-hidden="true"></div>
+                <div class="macro-music-info">
+                  <div class="macro-music-top">
+                    <div>
+                      <strong>Afterglow</strong>
+                      <span>June Atlas</span>
+                    </div>
+                    <span class="macro-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  </div>
+                  <div class="macro-lyrics">
+                    <span class="now">The last train clears the bay</span>
+                    <span class="next">We keep the sunset in our sleeves</span>
+                  </div>
+                  <div class="macro-bar"><i></i></div>
+                  <div class="macro-times"><span>0:42</span><span>3:27</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Real Clipboard tab inside the 3D macro island -->
+            <div class="macro-body" id="macro-panel-clipboard" hidden>
+              <div class="macro-cards">
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>Safari</strong><span>1m ago</span></div>
+                  <div class="macro-card-well">github.com/pixelpsyche/island4mac</div>
+                </div>
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>Terminal</strong><span>3m ago</span></div>
+                  <div class="macro-card-well">swift build -c release</div>
+                </div>
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>Notes</strong><span>8m ago</span></div>
+                  <div class="macro-card-well">Review Liquid Glass notch curve</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Real Files tab inside the 3D macro island -->
+            <div class="macro-body" id="macro-panel-files" hidden>
+              <div class="macro-cards">
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>island4mac-2.0.1.dmg</strong><span>3.5 MB</span></div>
+                  <div class="macro-card-well is-file"><svg aria-hidden="true"><use href="#box"/></svg></div>
+                </div>
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>NotchHomeView.swift</strong><span>8.4 KB</span></div>
+                  <div class="macro-card-well is-file"><svg aria-hidden="true"><use href="#doc"/></svg></div>
+                </div>
+                <div class="macro-card">
+                  <div class="macro-card-top"><strong>Design</strong><span data-zh="文件夹">Folder</span></div>
+                  <div class="macro-card-well is-file"><svg aria-hidden="true"><use href="#folder"/></svg></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
