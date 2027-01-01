@@ -3,30 +3,41 @@
   const $ = (selector) => document.querySelector(selector);
   const all = (selector) => [...document.querySelectorAll(selector)];
   const island = $('.island');
+  const islandLens = $('#islandLens');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const icon = (name) => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
   const text = (selector, value) => {
-    $(selector).textContent = value;
+    const el = $(selector);
+    if (el) el.textContent = value;
   };
   let zh = false;
   const t = (english, chinese) => (zh ? chinese : english);
   const translations = all('[data-zh]').map((node) => [node, node.innerHTML]);
   const labels = all('[data-label]').map((node) => [node, node.ariaLabel || node.getAttribute('aria-label')]);
 
-  function animate(node, frames, duration) {
-    if (!motion.matches && node.animate) node.animate(frames, { duration, easing: 'ease-out' });
+  function refreshLens(el) {
+    if (!el || !window.LiquidLens) return;
+    requestAnimationFrame(() => window.LiquidLens.render(el));
   }
 
-  // Sample the damped spring at the native response time. Only the backing surface
-  // scales, so the camera stays fixed and type never stretches during resizing.
+  function animate(node, frames, duration) {
+    if (!motion.matches && node && node.animate) node.animate(frames, { duration, easing: 'ease-out' });
+  }
+
   function morph(change) {
     const surface = $('.surface');
     const from = surface.getBoundingClientRect();
     change();
-    if (motion.matches || !surface.animate) return;
+    if (motion.matches || !surface.animate) {
+      refreshLens(islandLens);
+      return;
+    }
     surface.getAnimations().forEach((animation) => animation.cancel());
     const to = surface.getBoundingClientRect();
-    if (!to.height || (from.width === to.width && from.height === to.height)) return;
+    if (!to.height || (from.width === to.width && from.height === to.height)) {
+      refreshLens(islandLens);
+      return;
+    }
     const closing = island.classList.contains('closed');
     const response = closing ? 0.45 : from.width === to.width ? 0.38 : 0.42;
     const damping = closing ? 1 : 0.74;
@@ -41,18 +52,20 @@
         transform: `scale(${1 + (from.width / to.width - 1) * decay},${1 + (from.height / to.height - 1) * decay})`,
       };
     });
-    surface.animate(frames, response * 1250);
+    const anim = surface.animate(frames, response * 1250);
+    anim.onfinish = () => refreshLens(islandLens);
   }
 
   function activate(tab) {
-    const id = tab.getAttribute('aria-controls');
+    const id = tab.dataset.panel;
     const panel = document.getElementById(id);
     const isIsland = island.contains(tab);
     const select = () => {
       for (const item of tab.parentElement.querySelectorAll('[role=tab]')) {
-        item.setAttribute('aria-selected', item === tab);
+        item.setAttribute('aria-selected', String(item === tab));
         item.tabIndex = item === tab ? 0 : -1;
-        document.getElementById(item.getAttribute('aria-controls')).hidden = item !== tab;
+        const target = document.getElementById(item.dataset.panel);
+        if (target) target.hidden = item !== tab;
       }
       if (isIsland) island.dataset.tab = id;
     };
@@ -64,7 +77,9 @@
         lastTick = performance.now();
       }
       updatePlayer();
-    } else select();
+    } else {
+      select();
+    }
     animate(
       panel,
       [
@@ -74,6 +89,7 @@
       220,
     );
   }
+
   for (const group of all('[role=tablist]')) {
     const tabs = [...group.querySelectorAll('[role=tab]')];
     tabs.forEach((tab, index) => {
@@ -95,15 +111,14 @@
     peek = false,
     hoverReady = true,
     hoverTimer;
-  // Replacing the lens with the wings can generate a fresh pointerenter
-  // under a stationary mouse. Wait for a real exit before peeking again.
   document.addEventListener('pointermove', (event) => {
     if (!hoverReady && !island.contains(event.target)) hoverReady = true;
   });
+
   function expand(value, transient = false) {
     clearTimeout(hoverTimer);
     peek = transient;
-    $('#toggle').setAttribute('aria-expanded', value);
+    $('#toggle').setAttribute('aria-expanded', String(value));
     if (open === value) {
       updatePlayer();
       return;
@@ -122,6 +137,7 @@
     if (refocus && !transient)
       (open ? $('#expanded [aria-selected=true]') : $('#wings')).focus({ preventScroll: true });
   }
+
   function showTab(name) {
     island.hidden = false;
     activate($('#tab-' + name));
@@ -154,25 +170,23 @@
   $('.screen').onclick = (event) => {
     if (!event.target.closest('.island,button')) expand(false);
   };
+
   document.addEventListener('keydown', (event) => {
     if (event.repeat || event.target.matches('input:not([type=range])')) return;
-    if (
-      event.key === 'Escape' &&
-      open &&
-      (island.contains(document.activeElement) || island.matches(':hover'))
-    )
+    if (event.key === 'Escape' && open && (island.contains(document.activeElement) || island.matches(':hover')))
       expand(false);
     if (!event.metaKey) return;
     if (event.code === 'Space' && event.shiftKey) toggle();
     else if (event.altKey && event.code === 'Space') {
       island.hidden = !island.hidden;
-      $('#toggle').setAttribute('aria-expanded', open && !island.hidden);
+      $('#toggle').setAttribute('aria-expanded', String(open && !island.hidden));
       updatePlayer();
     } else if (event.altKey && event.code === 'KeyV') showTab('clipboard');
     else return;
     event.preventDefault();
     $('#demo').scrollIntoView({ block: 'nearest' });
   });
+
   let swipeY;
   island.addEventListener(
     'touchstart',
@@ -204,119 +218,228 @@
     },
     { passive: false },
   );
+
   function theme(solid) {
     island.classList.toggle('solid', solid);
-    $('#solidMode').setAttribute('aria-pressed', solid);
-    $('#glassMode').setAttribute('aria-pressed', !solid);
-    animate($('.surface'), [{ opacity: 0.86 }, { opacity: 1 }], 220);
+    $('#solidMode').setAttribute('aria-pressed', String(solid));
+    $('#glassMode').setAttribute('aria-pressed', String(!solid));
+    if (!solid) refreshLens(islandLens);
+    animate($('.surface'), [{ opacity: 0.88 }, { opacity: 1 }], 220);
   }
   $('#glassMode').onclick = () => theme(false);
   $('#solidMode').onclick = () => theme(true);
 
-  // The permission and the terminal share the same simulated session.
-  let answer, activeSession, listVisible, pasted;
+  // Authentic AgentsPlugin state machine (PromptView + inline reply + PluginRowView states)
+  let answer, customNote, activeSession, listVisible, pasted, archivedDone;
   const sessions = [
-    ['Claude Code', 'island4mac', 'swift build -c release', 'claude'],
-    ['Codex', 'IslandKit', 'swift test', 'codex'],
-    ['Gemini CLI', 'plugins', 'git diff --stat', 'gemini'],
-    ['Cursor', 'LyricsView', 'swift build', 'cursor'],
-    ['ZCode', 'clipboard', 'swift test --filter Clipboard', 'zcode'],
+    {
+      name: 'Claude Code',
+      short: 'Claude',
+      project: 'island4mac',
+      cmd: 'swift build -c release',
+      cli: 'claude',
+      task: ['Tasks 3/5 · Verify Universal slices', '任务 3/5 · 校验通用架构切片'],
+      baseSec: 12,
+    },
+    {
+      name: 'Codex',
+      short: 'Codex',
+      project: 'IslandKit',
+      cmd: 'swift test',
+      cli: 'codex',
+      task: ['Tasks 2/4 · Protocol serialization', '任务 2/4 · 协议序列化测试'],
+      baseSec: 47,
+    },
+    {
+      name: 'Gemini CLI',
+      short: 'Gemini',
+      project: 'plugins',
+      cmd: 'git diff --stat',
+      cli: 'gemini',
+      task: ['Tasks 1/2 · Audit catalog SHA-256', '任务 1/2 · 核验插件目录校验和'],
+      baseSec: 84,
+    },
+    {
+      name: 'Cursor',
+      short: 'Cursor',
+      project: 'LyricsView',
+      cmd: 'swift build',
+      cli: 'cursor',
+      task: ['Tasks 4/4 · Synced LRCLIB scroll', '任务 4/4 · LRCLIB 同步歌词'],
+      baseSec: 132,
+    },
+    {
+      name: 'ZCode',
+      short: 'ZCode',
+      project: 'clipboard',
+      cmd: 'swift test --filter Clipboard',
+      cli: 'zcode',
+      task: ['Tasks 3/3 · Disk-backed image cache', '任务 3/3 · 磁盘图片缓存验证'],
+      baseSec: 256,
+    },
   ];
   let started = Date.now();
-  function status(i) {
-    return [
-      {
-        deny: t('Permission denied', '已拒绝'),
-        allow: t('Approved · Build complete', '已允许 · 构建完成'),
-        always: t('Always allowed · Build complete', '始终允许 · 构建完成'),
-      }[answer] || t('Waiting for approval', '等待授权'),
-      t('Running tests', '正在运行测试'),
-      t('Reviewing changes', '正在审查更改'),
-      t('Build complete', '构建完成'),
-      t('Tests passed', '测试通过'),
-    ][i];
+
+  function sessionState(i) {
+    if (i === 0) {
+      if (answer === 'deny') return 'failed';
+      if (answer === 'allow' || answer === 'always') return 'done';
+      if (answer === 'note') return 'working';
+      return 'attention';
+    }
+    if (i === 1 || i === 2) return 'working';
+    return 'done';
   }
+
+  function stateSymbol(state) {
+    if (state === 'attention') return 'hand';
+    if (state === 'working') return 'ellipsis';
+    if (state === 'done') return 'check-circle';
+    return 'alert';
+  }
+
+  function statusLine(i) {
+    if (i === 0) {
+      if (answer === 'deny') return t('Permission denied', '已拒绝权限');
+      if (answer === 'allow') return t('Approved · Build complete', '已允许 · 构建完成');
+      if (answer === 'always') return t('Always allowed · Build complete', '始终允许 · 构建完成');
+      if (answer === 'note') return t(`Redirected: "${customNote}"`, `已改派：「${customNote}」`);
+      return t('Needs permission · Bash(swift build)', '需要权限 · Bash(swift build)');
+    }
+    if (i === 1) return t('Running swift test', '正在运行 swift test');
+    if (i === 2) return t('Reviewing catalog diff', '正在审查目录变更');
+    if (i === 3) return t('Build complete', '构建完成');
+    return t('Tests passed', '测试全部通过');
+  }
+
   function elapsed() {
     const seconds = Math.floor((Date.now() - started) / 1000);
-    all('.row time').forEach((node, i) => {
-      const index = i % 5;
-      node.textContent = formatTime(
-        [12, 47, 84, 132, 256][index] + (index > 2 || (!index && answer) ? 0 : seconds),
-      );
+    all('.row[data-session]').forEach((node) => {
+      const i = Number(node.dataset.session);
+      const s = sessions[i];
+      const st = sessionState(i);
+      const tEl = node.querySelector('time');
+      if (tEl) {
+        const secs = s.baseSec + (st === 'working' || st === 'attention' ? seconds : 0);
+        tEl.textContent = `${s.short} · ${formatTime(secs)}`;
+      }
     });
+    text('#promptAge', `${12 + seconds}s`);
   }
+
   function terminal() {
-    const [name, project, command, cli] = sessions[activeSession];
-    text('#runner', name);
-    text('#directory', project);
-    text('#windowTitle', project + ' — zsh');
-    text('.agent-head strong', name);
-    text('#project', project);
-    $('.agent-head use').setAttribute('href', activeSession ? '#terminal' : '#claude');
-    text('#cli', cli);
-    text('#command', '❯ ' + (pasted || command));
+    const s = sessions[activeSession];
+    const st = sessionState(activeSession);
+    text('#runner', s.name);
+    text('#directory', s.project);
+    text('#windowTitle', `${s.project} — zsh`);
+    text('#cli', s.cli);
+    text('#command', '❯ ' + (pasted || s.cmd));
     $('.run use').setAttribute('href', activeSession ? '#terminal' : '#claude');
-    const pending = !answer && !activeSession;
-    const message = pasted ? t('Pasted from Clipboard', '已从剪贴板粘贴') : status(activeSession);
     text(
-      '#result',
-      (pasted
-        ? '✓ '
-        : pending || [1, 2].includes(activeSession)
-          ? '● '
-          : !activeSession && answer === 'deny'
-            ? '✕ '
-            : '✓ ') + message,
+      '#promptTitle',
+      t(`${s.project} · ${s.name} needs permission`, `${s.project} · ${s.name} 需要授权`),
     );
+    text('#promptCmd', s.cmd);
+    $('#agentReply').placeholder = t(
+      'Or tell Claude Code what to do instead, then Return',
+      '或者直接告诉 Claude Code 改做什么，按回车发送',
+    );
+
+    const msg = pasted ? t('Pasted from Clipboard', '已从剪贴板粘贴') : statusLine(activeSession);
+    const prefix = pasted
+      ? '✓ '
+      : st === 'attention' || st === 'working'
+        ? '● '
+        : st === 'failed'
+          ? '✕ '
+          : '✓ ';
+    text('#result', prefix + msg);
     $('#result').style.color = pasted
-      ? '#94c9ff'
-      : pending
-        ? ''
-        : !activeSession && answer === 'deny'
-          ? '#ff9589'
-          : '#86e4b0';
-    $('.compact-agent use').setAttribute('href', activeSession ? '#terminal' : '#claude');
+      ? '#90caf9'
+      : st === 'attention'
+        ? '#ffd60a'
+        : st === 'working'
+          ? '#ff9f0a'
+          : st === 'failed'
+            ? '#ff6961'
+            : '#30d158';
+
+    const wings = $('#wings');
+    const cState = sessionState(activeSession);
+    wings.classList.remove('is-done', 'is-working', 'is-failed');
+    if (cState === 'done') wings.classList.add('is-done');
+    else if (cState === 'working') wings.classList.add('is-working');
+    else if (cState === 'failed') wings.classList.add('is-failed');
+    $('.compact-agent use').setAttribute('href', '#' + stateSymbol(cState));
     text(
       '#compactStatus',
       activeSession
-        ? name
-        : answer
-          ? answer === 'deny'
-            ? t('Denied', '已拒绝')
-            : t('Done', '完成')
-          : t('Ask +4', '待批 +4'),
+        ? s.short
+        : answer === 'deny'
+          ? t('Denied', '已拒绝')
+          : answer === 'allow' || answer === 'always'
+            ? t('Done', '完成')
+            : answer === 'note'
+              ? t('Running', '运行中')
+              : t('Ask +4', '待批 +4'),
     );
   }
+
+  function renderSessionRows(container, hideFinished) {
+    container.replaceChildren();
+    sessions.forEach((s, i) => {
+      const st = sessionState(i);
+      if (hideFinished && st === 'done') return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `row island-tile state-${st}`;
+      btn.dataset.session = String(i);
+      btn.innerHTML = `<svg class="state-glyph" aria-hidden="true"><use href="#${stateSymbol(st)}"/></svg><div class="row-copy"><strong></strong><span class="row-status"></span><span class="row-sub"></span></div><time></time>`;
+      btn.querySelector('strong').textContent = `${s.project} · ${s.name}`;
+      btn.querySelector('.row-status').textContent = statusLine(i);
+      btn.querySelector('.row-sub').textContent = t(s.task[0], s.task[1]);
+      container.append(btn);
+    });
+  }
+
   function sessionList() {
-    const rows = sessions
-      .map(
-        ([name, project], i) =>
-          `<button class="row" data-session="${i}">${icon(i ? 'terminal' : 'claude')}<span>${project} · ${name}<small>${status(i)}</small></span><time></time></button>`,
-      )
-      .join('');
-    $('#overview').innerHTML = $('#sessionRows').innerHTML = rows;
-    $('#sessionRows').hidden = !listVisible;
-    $('#sessions').setAttribute('aria-expanded', listVisible);
+    renderSessionRows($('#sessionRows'), archivedDone);
+    renderSessionRows($('#overview'), false);
+    $('#sessionView').hidden = !listVisible;
     $('#prompt').hidden = listVisible;
+    $('#sessions').setAttribute('aria-expanded', String(listVisible));
+    $('#clearDone').disabled = archivedDone;
     elapsed();
     terminal();
     schedule();
+    refreshLens($('#queueLens'));
   }
+
   function focusSession(i) {
     activeSession = i;
     pasted = '';
     listVisible = i !== 0;
-    if (!i) answer = '';
+    if (!i) {
+      answer = '';
+      customNote = '';
+    }
     showTab('agents');
     sessionList();
-    animate($('.console'), [{ transform: 'translateY(5px)' }, { transform: 'none' }], 230);
+    animate($('.console'), [{ transform: 'translateY(4px)' }, { transform: 'none' }], 220);
   }
+
   $('#sessions').onclick = () => {
-    if (listVisible) focusSession(0);
-    else {
-      listVisible = true;
-      sessionList();
-    }
+    listVisible = true;
+    sessionList();
+  };
+  $('#backToPrompt').onclick = () => {
+    listVisible = false;
+    sessionList();
+  };
+  $('#clearDone').onclick = () => {
+    archivedDone = true;
+    sessionList();
   };
   for (const panel of [$('#overview'), $('#sessionRows')]) {
     panel.onclick = (event) => {
@@ -324,16 +447,13 @@
       if (!row) return;
       focusSession(Number(row.dataset.session));
       $('#demo').scrollIntoView({ block: 'nearest' });
-      (listVisible ? $('#sessionRows').children[activeSession] : $('#sessions')).focus({
-        preventScroll: true,
-      });
     };
   }
   $('#retry').onclick = () => {
     focusSession(0);
     $('#demo').scrollIntoView({ block: 'center' });
-    $('#sessions').focus({ preventScroll: true });
   };
+
   for (const button of all('[data-answer]')) {
     button.onclick = () => {
       answer = button.dataset.answer;
@@ -342,19 +462,39 @@
       listVisible = true;
       sessionList();
       $('#sessionRows').scrollTop = 0;
-      $('#sessionRows button').focus({ preventScroll: true });
       animate(
         $('#result'),
         [
           { opacity: 0, transform: 'translateY(4px)' },
           { opacity: 1, transform: 'none' },
         ],
-        240,
+        220,
       );
     };
   }
 
-  // Silent Now Playing preview. Time is derived from a clock, never frame count.
+  $('#replyForm').onsubmit = (event) => {
+    event.preventDefault();
+    const note = $('#agentReply').value.trim();
+    if (!note) return;
+    customNote = note;
+    answer = 'note';
+    activeSession = 0;
+    pasted = '';
+    $('#agentReply').value = '';
+    listVisible = true;
+    sessionList();
+    animate(
+      $('#result'),
+      [
+        { opacity: 0, transform: 'translateY(4px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      220,
+    );
+  };
+
+  // Authentic ExpandedMusicView (silent preview, 2-line synced lyrics, 0 Hz when paused)
   const tracks = [
     [
       'Afterglow',
@@ -379,14 +519,14 @@
       ],
     ],
     [
-      'Ultraviolet',
-      'Mesa Radio',
+      'Quiet Hours',
+      'Kestrel Tape',
       242,
       [
         'Windows open to the night',
-        'Violet on the avenue',
+        'Sodium glow along the rail',
         'All our little satellites',
-        'Turn their lights to you',
+        'Holding steady in the dark',
       ],
     ],
   ];
@@ -402,16 +542,19 @@
     seek.style.setProperty('--progress', (100 * position) / duration + '%');
     text('#elapsed', formatTime(position));
     text('#duration', formatTime(duration));
-    const line = lines[Math.floor(position / 5) % lines.length];
+    const idx = Math.floor(position / 5) % lines.length;
+    const line = lines[idx];
+    const nextLine = lines[(idx + 1) % lines.length];
     if ($('#lyrics').textContent !== line) {
       text('#lyrics', line);
+      text('#lyricsNext', nextLine);
       animate(
         $('#lyrics'),
         [
-          { opacity: 0, transform: 'translateY(5px)' },
+          { opacity: 0, transform: 'translateY(4px)' },
           { opacity: 1, transform: 'none' },
         ],
-        270,
+        240,
       );
     }
   }
@@ -426,11 +569,11 @@
     clearInterval(timer);
     if (document.hidden || island.hidden) return;
     if (playing && open && island.dataset.tab === 'music') timer = setInterval(tick, 500);
-    else if (open && island.dataset.tab === 'agents' && listVisible) timer = setInterval(elapsed, 1000);
+    else if (open && island.dataset.tab === 'agents') timer = setInterval(elapsed, 1000);
   }
   function updatePlayer() {
     const music = island.dataset.tab === 'music';
-    island.dataset.track = trackIndex;
+    island.dataset.track = String(trackIndex);
     island.classList.toggle('playing', playing && music && !document.hidden);
     $('.compact-music').hidden = !music;
     $('.compact-agent').hidden = music;
@@ -442,7 +585,7 @@
     }
     text(
       '#toggle span',
-      open && !island.hidden ? t('Try the notch', '试试灵动岛') : t('Expand notch', '展开灵动岛'),
+      open && !island.hidden ? t('Collapse notch', '收起灵动岛') : t('Expand notch', '展开灵动岛'),
     );
     text('#track', tracks[trackIndex][0]);
     text('#artist', tracks[trackIndex][1]);
@@ -475,35 +618,40 @@
     updatePlayer();
   });
 
+  // Authentic PluginCardView for Clipboard & Files
   let files, cleared;
   const snippets = [
-    ['Safari', 1, 'github.com/pixelpsyche/island4mac'],
-    ['Terminal', 3, 'swift build -c release'],
-    ['Notes', 8, 'Review the new music controls'],
+    ['Safari', 'safari', '↗', 1, 'github.com/pixelpsyche/island4mac'],
+    ['Terminal', 'term', '❯', 3, 'swift build -c release'],
+    ['Notes', 'notes', '≡', 8, 'Review Liquid Glass notch curve'],
   ];
   function clipboard() {
     const cards = $('#clipboard .cards');
-    text('#paste', pasted ? t('✓ Pasted into Terminal', '✓ 已粘贴至终端') : t('Click to paste', '点按粘贴'));
+    text('#paste', pasted ? t('✓ Pasted into Terminal', '✓ 已粘贴至终端') : t('Click a card to paste', '点击卡片即可粘贴'));
     $('#clearClips').textContent = cleared ? t('Restore samples', '恢复示例') : t('Clear', '清空');
     if (cleared) {
       cards.innerHTML = `<span class="empty">${t('Clipboard empty', '剪贴板为空')}</span>`;
       text('#paste', '');
       return;
     }
-    cards.innerHTML = snippets
-      .map(([app, age, snippet], index) => {
-        const name = t(app, ['Safari', '终端', '备忘录'][index]);
-        const value = zh && index === 2 ? '检查新的音乐控制功能' : snippet;
-        return `<button class="card"><strong><i>${['↗', '❯', '≡'][index]}</i>${name}</strong><small>${age}${t('m ago', ' 分钟前')}</small><span>${value}</span></button>`;
-      })
-      .join('');
-    all('#clipboard .card').forEach((button) => {
-      button.onclick = () => {
-        pasted = button.querySelector('span').textContent;
+    cards.replaceChildren();
+    snippets.forEach(([app, cls, glyph, age, snippet], index) => {
+      const name = t(app, ['Safari', '终端', '备忘录'][index]);
+      const value = zh && index === 2 ? '检查 Liquid Glass 刘海弧度' : snippet;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'card island-tile';
+      btn.innerHTML = `<div class="card-head"><i class="card-app ${cls}">${glyph}</i><span class="card-title"></span><span class="card-age"></span></div><div class="card-well island-inset"><span class="card-snippet"></span></div>`;
+      btn.querySelector('.card-title').textContent = name;
+      btn.querySelector('.card-age').textContent = `${age}${t('m ago', ' 分钟前')}`;
+      btn.querySelector('.card-snippet').textContent = value;
+      btn.onclick = () => {
+        pasted = value;
         terminal();
         text('#paste', t('✓ Pasted into Terminal', '✓ 已粘贴至终端'));
-        animate($('#command'), [{ opacity: 0.2 }, { opacity: 1 }], 230);
+        animate($('#command'), [{ opacity: 0.2 }, { opacity: 1 }], 220);
       };
+      cards.append(btn);
     });
   }
   $('#clearClips').onclick = () => {
@@ -512,48 +660,58 @@
     clipboard();
     terminal();
   };
+
   function shelf() {
     const cards = $('#files .cards');
     cards.replaceChildren();
     $('#clearFiles').disabled = !files.length;
-    if (!files.length)
+    if (!files.length) {
       cards.innerHTML = `<span class="empty">${t('Drop files here', '将文件拖到这里')}</span>`;
-    files.forEach((name, index) => {
+      return;
+    }
+    files.forEach(([name, size], index) => {
       const card = document.createElement('div');
-      card.className = 'card';
-      card.innerHTML = icon(name === 'Design' ? 'folder' : 'clip') + `<b></b><button>${icon('x')}</button>`;
-      card.querySelector('b').textContent = name;
+      card.className = 'card island-tile';
+      const isFolder = size === 'Folder';
+      card.innerHTML = `<div class="card-head"><span class="card-title"></span><span class="card-age"></span></div><div class="card-well file-well island-inset">${icon(isFolder ? 'folder' : 'doc')}<button type="button" class="card-remove island-inset">${icon('x')}</button></div>`;
+      card.querySelector('.card-title').textContent = name;
+      card.querySelector('.card-age').textContent = isFolder ? t('Folder', '文件夹') : size;
       card.title = name;
-      const remove = card.querySelector('button');
+      const remove = card.querySelector('.card-remove');
       remove.setAttribute('aria-label', t('Remove ', '移除 ') + name);
       remove.onclick = () => {
         files.splice(index, 1);
         shelf();
-        (cards.children[index]?.querySelector('button') || $('#add')).focus({ preventScroll: true });
       };
       cards.append(card);
     });
   }
-  function addFiles(names) {
-    files = [...new Set([...names, ...files])];
+
+  function addFiles(entries) {
+    const seen = new Set(files.map(([n]) => n));
+    for (const entry of entries) {
+      if (!seen.has(entry[0])) files.unshift(entry);
+    }
     showTab('files');
     shelf();
     $('#files .cards').scrollLeft = 0;
     animate(
       $('#files .card'),
-      [{ transform: 'scale(.86)' }, { transform: 'scale(1.04)' }, { transform: 'none' }],
-      290,
+      [{ transform: 'scale(.9)' }, { transform: 'scale(1.03)' }, { transform: 'none' }],
+      260,
     );
   }
   let sampleIndex;
-  $('#add').onclick = () => addFiles([`Sketch-${++sampleIndex}.png`]);
+  $('#add').onclick = () => addFiles([[`Archive-${++sampleIndex}.dmg`, '3.5 MB']]);
   $('#clearFiles').onclick = () => {
     files = [];
     shelf();
   };
   all('.sample').forEach((sample) => {
-    sample.onclick = () => addFiles([sample.textContent]);
-    sample.ondragstart = (event) => event.dataTransfer.setData('text/plain', sample.textContent);
+    const name = sample.textContent.trim();
+    const size = name === 'Design' ? 'Folder' : '8.9 KB';
+    sample.onclick = () => addFiles([[name, size]]);
+    sample.ondragstart = (event) => event.dataTransfer.setData('text/plain', name);
   });
   const screen = $('.screen');
   screen.ondragover = (event) => {
@@ -567,27 +725,26 @@
   screen.ondrop = (event) => {
     event.preventDefault();
     island.classList.remove('drag');
-    // File contents never leave the visitor's device. Only render names.
-    const names = [...event.dataTransfer.files].map((file) => file.name);
+    const dropped = [...event.dataTransfer.files].map((f) => [f.name, `${Math.max(1, Math.round(f.size / 1024))} KB`]);
     const sample = event.dataTransfer.getData('text/plain');
-    if (names.length) addFiles(names);
-    else if (sample) addFiles([sample]);
+    if (dropped.length) addFiles(dropped);
+    else if (sample) addFiles([[sample, sample === 'Design' ? 'Folder' : '8.9 KB']]);
   };
 
-  // Settings preview is local to the page, independent of the four demo tabs.
+  // Authentic PluginsSettingsView (version · status · Bundled / Sleeping 0 MB)
   const plugins = [
-    ['Agents', 'terminal', '智能体'],
-    ['Music', 'note', '音乐'],
-    ['Clipboard', 'clip', '剪贴板'],
-    ['Files', 'folder', '文件'],
-    ['Battery', 'battery', '电池', 'Mac and Bluetooth batteries', 'Mac 和蓝牙设备电量'],
-    ['Timer', 'clock', '计时器', 'Countdown presets', '倒计时预设'],
-    ['System', 'activity', '系统', 'CPU, memory and network', 'CPU、内存与网络'],
-    ['Storage', 'box', '存储', 'Inspect System Data', '查看系统数据'],
-    ['Notes', 'clip', '便笺', 'Text, links and files', '文字、链接和文件'],
-    ['Wi-Fi Helper', 'wifi', 'Wi-Fi 助手', 'Find captive portals', '检测网络登录页'],
-    ['GitHub Status', 'github', 'GitHub 状态', 'GitHub service health', 'GitHub 服务运行状况'],
-    ['Clash', 'globe', 'Clash', 'Modes, rules and nodes', '模式、规则和节点'],
+    ['Agents', 'terminal', '智能体', '1.2.0'],
+    ['Music', 'note', '音乐', '1.0.0'],
+    ['Clipboard', 'clip', '剪贴板', '1.0.0'],
+    ['Files', 'folder', '文件', '1.0.0'],
+    ['Battery', 'battery', '电池', '1.0.0', 'Mac and Bluetooth batteries', 'Mac 和蓝牙设备电量'],
+    ['Timer', 'clock', '计时器', '1.0.0', 'Countdown presets', '倒计时预设'],
+    ['System', 'activity', '系统', '1.0.0', 'CPU, memory and network', 'CPU、内存与网络'],
+    ['Storage', 'box', '存储', '1.0.0', 'Inspect System Data', '查看系统数据'],
+    ['Notes', 'clip', '便笺', '1.0.0', 'Text, links and files', '文字、链接和文件'],
+    ['Wi-Fi Helper', 'wifi', 'Wi-Fi 助手', '1.0.0', 'Find captive portals', '检测网络登录页'],
+    ['GitHub Status', 'github', 'GitHub 状态', '1.0.0', 'GitHub service health', 'GitHub 服务运行状况'],
+    ['Clash', 'globe', 'Clash', '1.0.0', 'Modes, rules and nodes', '模式、规则和节点'],
   ];
   const installed = new Map([
     [0, true],
@@ -601,21 +758,26 @@
     search.placeholder = t('Search', '搜索');
     $('#installed').replaceChildren();
     $('#available').replaceChildren();
-    plugins.forEach(([en, symbol, cn, description, summary], index) => {
+    plugins.forEach(([en, symbol, cn, ver, description, summary], index) => {
       const added = installed.has(index);
       if (!added && !(en + cn).toLowerCase().includes(query)) return;
       const name = t(en, cn);
       const item = document.createElement('div');
       item.className = 'module';
-      const status = installed.get(index) ? t('Enabled', '已启用') : t('Disabled', '已停用');
-      const detail = added ? (index < 4 ? t('Bundled · ', '内置 · ') : '') + status : t(description, summary);
-      item.innerHTML = `${icon(symbol)}<span>${name}<small>${detail}</small></span><button></button>`;
+      const on = installed.get(index);
+      const stateText = !on
+        ? t('Disabled', '已停用')
+        : index < 4
+          ? t('Running · Bundled', '运行中 · 内置')
+          : t('Sleeping · 0 MB', '休眠 · 0 MB');
+      const detail = added ? `${ver} · ${stateText}` : t(description, summary);
+      item.innerHTML = `${icon(symbol)}<span>${name}<small>${detail}</small></span><button type="button"></button>`;
       const button = item.querySelector('button');
       button.id = 'module-' + index;
       if (added) {
         button.setAttribute('role', 'switch');
         button.setAttribute('aria-label', name);
-        button.setAttribute('aria-checked', installed.get(index));
+        button.setAttribute('aria-checked', String(on));
       } else {
         button.textContent = t('Install', '安装');
         button.setAttribute('aria-label', button.textContent + ' ' + name);
@@ -661,19 +823,20 @@
     action = 'reset';
     example();
   };
+
   let copyTimer;
   $('#copyBrew').onclick = async () => {
     const code = $('.brew code');
     clearTimeout(copyTimer);
     try {
       await navigator.clipboard.writeText(code.textContent);
-      text('#copied', t('Copied', '已复制'));
+      text('#copied', t('Copied to clipboard', '已复制到剪贴板'));
     } catch {
       const range = document.createRange();
       range.selectNodeContents(code);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-      text('#copied', t('Select Copy to copy the highlighted command.', '请复制选中的命令。'));
+      text('#copied', t('Press ⌘C to copy the highlighted command.', '请按 ⌘C 复制选中的命令。'));
     }
     copyTimer = setTimeout(() => text('#copied', ''), 2600);
   };
@@ -698,7 +861,8 @@
     shelf();
     settings();
     example();
-    animate($('.pitch'), [{ opacity: 0.55 }, { opacity: 1 }], 200);
+    all('.liquid-lens').forEach((el) => refreshLens(el));
+    animate($('.pitch'), [{ opacity: 0.65 }, { opacity: 1 }], 180);
   }
   $('#language').onclick = () => {
     language(!zh);
@@ -706,14 +870,18 @@
       localStorage.setItem('island4mac.language', document.documentElement.lang);
     } catch {}
   };
+
   function reset() {
-    answer = pasted = '';
-    listVisible = cleared = playing = musicSeen = false;
+    answer = customNote = pasted = '';
+    listVisible = archivedDone = cleared = playing = musicSeen = false;
     started = Date.now();
     activeSession = trackIndex = sampleIndex = 0;
     position = 42;
     lastTick = null;
-    files = ['Mockup.png', 'IslandKit.swift'];
+    files = [
+      ['AppIcon.png', '142 KB'],
+      ['IslandKit.swift', '6.4 KB'],
+    ];
     showTab('agents');
     sessionList();
     theme(false);
@@ -722,6 +890,7 @@
   }
   $('#restart').onclick = reset;
   reset();
+
   let preferred = navigator.language;
   try {
     preferred = localStorage.getItem('island4mac.language') || preferred;

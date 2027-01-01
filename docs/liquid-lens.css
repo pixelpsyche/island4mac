@@ -1,0 +1,183 @@
+/* ==========================================================================
+   macOS 26 Liquid Lens v2 — Crystal Glass Optical CSS
+   Locked parameters: bezel 18, thickness 34, ior 1.56, dispersion 0.065,
+   dome 0.16, blur 1.8px, mapBlur 2.2, rimWidth 1.5px.
+   Hard rule: fallback blur never exceeds 1.8px (no frosted milkiness).
+   ========================================================================== */
+
+:root {
+  --ll-light-angle: 132deg;
+  --ll-sat: 1.48;
+  --ll-bri: 1.04;
+  --ll-con: 1.02;
+  --ll-tint-rgb: 255, 255, 255;
+  --ll-tint-alpha: 0.065;
+  --ll-rim-hi: rgba(255, 255, 255, 0.88);
+  --ll-rim-bounce: rgba(255, 255, 255, 0.48);
+  --ll-rim-mid: rgba(255, 255, 255, 0.14);
+  --ll-inner-shade: rgba(0, 0, 0, 0.28);
+  --ll-outer-shadow-1: rgba(0, 0, 0, 0.34);
+  --ll-outer-shadow-2: rgba(0, 0, 0, 0.16);
+  --ll-spring: cubic-bezier(0.22, 1.32, 0.36, 1);
+  --ll-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ll-backdrop-filter: blur(1.8px) saturate(var(--ll-sat)) brightness(var(--ll-bri)) contrast(var(--ll-con));
+}
+
+[data-ll-tone="light"] {
+  --ll-tint-rgb: 24, 26, 32;
+  --ll-tint-alpha: 0.08;
+  --ll-rim-hi: rgba(255, 255, 255, 0.96);
+  --ll-rim-bounce: rgba(255, 255, 255, 0.72);
+  --ll-rim-mid: rgba(15, 17, 22, 0.1);
+  --ll-inner-shade: rgba(15, 17, 22, 0.12);
+  --ll-outer-shadow-1: rgba(15, 17, 22, 0.14);
+  --ll-outer-shadow-2: rgba(15, 17, 22, 0.07);
+  --ll-bri: 1.02;
+  --ll-sat: 1.35;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-ll-tone="light"] {
+    --ll-tint-rgb: 255, 255, 255;
+    --ll-tint-alpha: 0.065;
+    --ll-rim-hi: rgba(255, 255, 255, 0.86);
+    --ll-rim-bounce: rgba(255, 255, 255, 0.42);
+    --ll-rim-mid: rgba(255, 255, 255, 0.12);
+    --ll-inner-shade: rgba(0, 0, 0, 0.34);
+    --ll-outer-shadow-1: rgba(0, 0, 0, 0.48);
+    --ll-outer-shadow-2: rgba(0, 0, 0, 0.24);
+    --ll-bri: 1.06;
+    --ll-sat: 1.55;
+  }
+}
+
+[data-ll-tone="dark"] {
+  --ll-tint-rgb: 255, 255, 255;
+  --ll-tint-alpha: 0.065;
+  --ll-rim-hi: rgba(255, 255, 255, 0.86);
+  --ll-rim-bounce: rgba(210, 228, 255, 0.46);
+  --ll-rim-mid: rgba(255, 255, 255, 0.11);
+  --ll-inner-shade: rgba(0, 0, 0, 0.34);
+  --ll-outer-shadow-1: rgba(0, 0, 0, 0.5);
+  --ll-outer-shadow-2: rgba(0, 0, 0, 0.24);
+  --ll-bri: 1.06;
+  --ll-sat: 1.65;
+}
+
+.liquid-lens {
+  --ll-radius: 999px;
+  --ll-px: 42%;
+  --ll-py: 18%;
+  --ll-rim-width: 1.5px;
+  position: relative;
+  border-radius: var(--ll-radius);
+  isolation: isolate;
+  box-sizing: border-box;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.liquid-lens::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -2;
+  pointer-events: none;
+  background: rgba(var(--ll-tint-rgb), var(--ll-tint-alpha));
+  -webkit-backdrop-filter: var(--ll-backdrop-filter);
+  backdrop-filter: var(--ll-backdrop-filter);
+  box-shadow:
+    inset 0 1px 1px var(--ll-rim-hi),
+    inset 0 6px 12px -5px rgba(255, 255, 255, 0.24),
+    inset 0 -2px 7px -1px var(--ll-inner-shade),
+    inset 0 -1px 1px var(--ll-rim-bounce),
+    inset 4px 0 10px -5px rgba(255, 255, 255, 0.14),
+    inset -4px 0 10px -5px rgba(255, 255, 255, 0.14);
+}
+
+.liquid-lens > .ll-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--ll-rim-width);
+  pointer-events: none;
+  z-index: 4;
+  background: conic-gradient(
+    from var(--ll-light-angle),
+    var(--ll-rim-hi) 0deg,
+    rgba(255, 255, 255, 0.34) 38deg,
+    var(--ll-rim-mid) 92deg,
+    rgba(255, 255, 255, 0.04) 144deg,
+    var(--ll-rim-bounce) 192deg,
+    rgba(255, 255, 255, 0.12) 246deg,
+    rgba(255, 255, 255, 0.05) 298deg,
+    var(--ll-rim-hi) 360deg
+  );
+  -webkit-mask: linear-gradient(rgb(0 0 0) 0 0) content-box, linear-gradient(rgb(0 0 0) 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(rgb(0 0 0) 0 0) content-box, linear-gradient(rgb(0 0 0) 0 0);
+  mask-composite: exclude;
+}
+
+.liquid-lens > .ll-prism {
+  position: absolute;
+  inset: 1.5px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 3;
+  background: conic-gradient(
+    from calc(var(--ll-light-angle) + 20deg),
+    rgba(130, 210, 255, 0.28) 0deg,
+    transparent 55deg,
+    rgba(255, 185, 205, 0.16) 132deg,
+    transparent 185deg,
+    rgba(155, 250, 232, 0.22) 230deg,
+    transparent 292deg,
+    rgba(130, 210, 255, 0.28) 360deg
+  );
+  -webkit-mask: linear-gradient(rgb(0 0 0) 0 0) content-box, linear-gradient(rgb(0 0 0) 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(rgb(0 0 0) 0 0) content-box, linear-gradient(rgb(0 0 0) 0 0);
+  mask-composite: exclude;
+  opacity: 0.65;
+}
+
+.liquid-lens > .ll-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      115% 80% at var(--ll-px) var(--ll-py),
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.04) 30%,
+      transparent 58%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.09) 0%,
+      rgba(255, 255, 255, 0.01) 26%,
+      transparent 56%,
+      rgba(255, 255, 255, 0.05) 100%
+    );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-lens::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(24, 25, 28, 0.94);
+  }
+  [data-ll-tone="light"]::before {
+    background: rgba(246, 246, 248, 0.96);
+  }
+  .liquid-lens > .ll-prism,
+  .liquid-lens > .ll-glare {
+    display: none;
+  }
+}
